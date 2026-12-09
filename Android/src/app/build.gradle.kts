@@ -66,7 +66,14 @@ android {
     compose = true
     buildConfig = true
   }
-  packaging { jniLibs { pickFirsts.add("**/liblitertlm_jni.so") } }
+  packaging {
+    jniLibs {
+      pickFirsts.add("**/liblitertlm_jni.so")
+      // Qualcomm NPU backend loads QNN libraries by absolute path from nativeLibraryDir.
+      // Keep the libraries compressed in the APK so Android extracts them at install time.
+      useLegacyPackaging = true
+    }
+  }
 }
 
 kotlin {

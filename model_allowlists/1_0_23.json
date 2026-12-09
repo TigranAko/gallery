@@ -510,9 +510,55 @@
       },
       "learnMoreUrl": "https://developers.google.com/edge/mediapipe/solutions/audio/audio_transcriber",
       "taskTypes": []
+    },
+    {
+      "name": "Gemma3-1B-IT NPU",
+      "modelId": "litert-community/Gemma3-1B-IT",
+      "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+      "description": "Gemma 3 1B IT running on the Qualcomm Hexagon NPU (v73, SM8550/SM8635) via LiteRT-LM. 1280-token context.",
+      "sizeInBytes": 690143232,
+      "minDeviceMemoryInGb": 6,
+      "commitHash": "a9bd85643f05cdb1e5cd5af7ba4e74b0e8210ca0",
+      "llmSupportImage": false,
+      "defaultConfig": {
+        "maxTokens": 1024,
+        "accelerators": "npu"
+      },
+      "taskTypes": [
+        "llm_chat"
+      ],
+      "bestForTaskTypes": [
+        "llm_chat"
+      ],
+      "deviceRequirement": "qualcomm_hexagon_v73",
+      "socToModelFiles": {
+        "sm8550": {
+          "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+          "url": "https://modelscope.cn/models/litert-community/Gemma3-1B-IT/resolve/main/Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+          "sizeInBytes": 690143232
+        },
+        "sm8635": {
+          "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+          "url": "https://modelscope.cn/models/litert-community/Gemma3-1B-IT/resolve/main/Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+          "sizeInBytes": 690143232
+        }
+      }
     }
   ],
   "deviceRequirements": {
+    "qualcomm_hexagon_v73": {
+      "allowedDeviceGroups": [
+        {
+          "groupName": "QualcommHexagonV73",
+          "description": "Qualcomm Snapdragon 8 Gen 2 / 8s Gen 3 (Hexagon v73)",
+          "socModels": [
+            "sm8550",
+            "sm8550p",
+            "sm8635"
+          ]
+        }
+      ]
+    },
     "mlkit_tts": {
       "allowedDeviceGroups": [
         {
