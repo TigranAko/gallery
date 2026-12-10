@@ -3,9 +3,9 @@
 > **Unofficial experimental fork.** Not affiliated with Google. The upstream project is
 > [google-ai-edge/gallery](https://github.com/google-ai-edge/gallery).
 
-GitHub shows the `main` branch by default. In this fork `main` is an unmodified mirror of
-upstream, so it does **not** contain the NPU work. The NPU changes live in the
-[`f6-npu`](https://github.com/TigranAko/gallery/tree/f6-npu) branch, based on tag `1.0.23`.
+The default branch of this fork is [`f6-npu`](https://github.com/TigranAko/gallery/tree/f6-npu),
+which contains the NPU work and is based on upstream tag `1.0.23`. The `main` branch remains an
+unmodified mirror of upstream.
 
 ## What is changed
 
@@ -63,10 +63,24 @@ be installed next to the official `com.google.ai.edge.gallery`.
    - `Some ops are not accelerated`;
    - `avc: denied ... vendor_sysfs_soc`.
 
+## Automated checks (no device required)
+
+- `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, selects the `sm8635` NPU
+  mapping and asserts that the `qualcomm_hexagon_v73` device-requirement set accepts SM8635.
+- `scripts/verify_f6_apk.py` checks the release APK: QNN V73 libraries and the dispatch library are
+  present with the expected sizes, native libraries are deflated (so Android extracts them to
+  `nativeLibraryDir`), only `arm64-v8a` is packaged, and `LiteRtDispatchGetApi` is exported.
+- GitHub Actions verifies `extractNativeLibs="true"`, the application ID and the APK signature.
+- The model file is checked against the allowlist size and a local SHA-256 record.
+
+These checks catch packaging and allowlist regressions, but they cannot execute the Hexagon DSP.
+A real NPU smoke test still requires the physical Poco F6.
+
 ## Status
 
 - GitHub Actions build: succeeds (run `48376031489`, attempt 2).
-- APK: built and available from the workflow artifact.
+- Automated allowlist/APK checks: added; the arm64-only beta build is verified by CI.
+- APK: built and available from the workflow artifact and as a draft beta release.
 - On-device NPU verification: **pending**.
 
 This is an experiment, not a promise that SM8635 NPU works in every app build. Risks include the

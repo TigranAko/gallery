@@ -39,6 +39,10 @@ android {
     versionCode = 52
     versionName = "1.0.23"
 
+    // The Qualcomm V73 runtime and the Poco F6 target are arm64-only. Keeping other ABIs would
+    // only bloat the APK and slow down packaging/installation.
+    ndk { abiFilters.add("arm64-v8a") }
+
     // Needed for HuggingFace auth workflows.
     // Use the scheme of the "Redirect URLs" in HuggingFace app.
     manifestPlaceholders["appAuthRedirectScheme"] =
@@ -155,6 +159,11 @@ dependencies {
 }
 
 configurations.all { resolutionStrategy.force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0") }
+
+// Unit tests load the real model_allowlists/1_0_23.json from the repository root.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+  systemProperty("repo.root", rootProject.projectDir.parentFile.parentFile.absolutePath)
+}
 
 protobuf {
   protoc { artifact = "com.google.protobuf:protoc:4.26.1" }

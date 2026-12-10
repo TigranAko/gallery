@@ -1,8 +1,10 @@
 # Google AI Edge Gallery ✨
 
-> **Fork note:** this branch (`f6-npu`) contains experimental Qualcomm Hexagon NPU support for
-> Poco F6 / SM8635. The `main` branch is an unmodified upstream mirror. See [F6_NPU.md](F6_NPU.md)
-> for the changes, build instructions and current status.
+> **Fork note:** this repository is an experimental fork of Google AI Edge Gallery with Qualcomm
+> Hexagon V73 NPU support for Poco F6 / SM8635. The `f6-npu` branch is the default branch; `main`
+> is an unmodified upstream mirror. The first APK is an **unverified beta** and is not yet
+> published as a stable release. See [F6_NPU.md](F6_NPU.md) for the changes, automated checks,
+> build instructions and current status.
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![GitHub release (latest by date)](https://img.shields.io/github/v/release/google-ai-edge/gallery)](https://github.com/google-ai-edge/gallery/releases)

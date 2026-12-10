@@ -1,0 +1,84 @@
+/*
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.google.ai.edge.gallery.data
+
+import com.google.gson.Gson
+import com.google.gson.stream.JsonReader
+import java.io.File
+import java.io.StringReader
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Validates the Poco F6 (SM8635) NPU allowlist entry without needing an Android device.
+ *
+ * This catches the most common regression: the NPU model disappearing from the fork's allowlist,
+ * the sm8635 mapping being dropped, or the ModelScope URL/size being changed by accident.
+ */
+class F6NpuAllowlistTest {
+
+  private fun loadAllowlist(): ModelAllowlist {
+    val repoRoot = System.getProperty("repo.root")
+    assertNotNull("repo.root system property is not set", repoRoot)
+    val allowlistFile = File(requireNotNull(repoRoot), "model_allowlists/1_0_23.json")
+    assertTrue("Allowlist file does not exist: $allowlistFile", allowlistFile.isFile)
+
+    // The upstream allowlist intentionally contains trailing commas. The app parses it with
+    // Gson, so enable the same lenient mode here.
+    val reader = JsonReader(StringReader(allowlistFile.readText()))
+    reader.isLenient = true
+    return Gson().fromJson(reader, ModelAllowlist::class.java)
+  }
+
+  @Test
+  fun npuModelIsAvailableForSm8635() {
+    val allowlist = loadAllowlist()
+    val npu = allowlist.models.singleOrNull { it.name == "Gemma3-1B-IT NPU" }
+    assertNotNull("Gemma3-1B-IT NPU is missing from the allowlist", npu)
+    npu!!
+
+    assertEquals("npu", npu.defaultConfig?.accelerators)
+    assertEquals("qualcomm_hexagon_v73", npu.deviceRequirement)
+
+    val bySoc = npu.socToModelFiles.orEmpty()
+    for (soc in listOf("sm8550", "sm8635")) {
+      val info = bySoc[soc]
+      assertNotNull("No model file mapping for $soc", info)
+      info!!
+      assertEquals("Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm", info.modelFile)
+      assertEquals(690_143_232L, info.sizeInBytes ?: -1L)
+      assertTrue("Unexpected URL for $soc: ${info.url}", info.url.orEmpty().startsWith("https://modelscope.cn/"))
+    }
+
+    val registry = DeviceRequirementRegistry.from(allowlist)
+    assertTrue(
+      "SM8635 is not accepted by qualcomm_hexagon_v73",
+      registry.isSatisfied("qualcomm_hexagon_v73", DeviceIdentity("24069PC21G", "sm8635")),
+    )
+    assertTrue(
+      "SM8550 is not accepted by qualcomm_hexagon_v73",
+      registry.isSatisfied("qualcomm_hexagon_v73", DeviceIdentity("SM8550", "sm8550")),
+    )
+    assertFalse(
+      "An unrelated Tensor device must not be accepted by qualcomm_hexagon_v73",
+      registry.isSatisfied("qualcomm_hexagon_v73", DeviceIdentity("Pixel 9", "tensor g4")),
+    )
+  }
+}

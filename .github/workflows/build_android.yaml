@@ -13,6 +13,7 @@ jobs:
   build_apk:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: ./Android/src
@@ -44,7 +45,34 @@ jobs:
             -d app/src/main/jniLibs/arm64-v8a/
           ls -l app/src/main/jniLibs/arm64-v8a/
       - name: Build
-        run: ./gradlew assembleRelease
+        run: ./gradlew assembleRelease --stacktrace
+      - name: Run F6 NPU allowlist unit test
+        run: ./gradlew :app:testReleaseUnitTest --tests '*F6NpuAllowlistTest*' --stacktrace
+      - name: Verify F6 NPU APK payload
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          python3 ../../scripts/verify_f6_apk.py "$APK"
+
+          MANIFEST_OK=0
+          APKANALYZER=$(find "$ANDROID_HOME" -type f -name apkanalyzer 2>/dev/null | head -1 || true)
+          if [ -n "$APKANALYZER" ] && "$APKANALYZER" manifest print "$APK" > /tmp/manifest.txt 2>/dev/null; then
+            if grep -q 'extractNativeLibs="true"' /tmp/manifest.txt; then
+              MANIFEST_OK=1
+            fi
+          fi
+          if [ "$MANIFEST_OK" -ne 1 ]; then
+            AAPT2=$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 2>/dev/null | sort -V | tail -1)
+            "$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" > /tmp/manifest.txt
+            if grep -Eq 'extractNativeLibs.*(0xffffffff|true)' /tmp/manifest.txt; then
+              MANIFEST_OK=1
+            fi
+          fi
+          test "$MANIFEST_OK" -eq 1
+          grep -q 'com.google.aiedge.gallery' /tmp/manifest.txt
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
       - name: Print APK SHA256
         run: sha256sum app/build/outputs/apk/release/app-release.apk
       - name: Upload APK
