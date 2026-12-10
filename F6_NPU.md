@@ -82,9 +82,10 @@ A real NPU smoke test still requires the physical Poco F6.
 
 ## Status
 
-- GitHub Actions build: succeeds (run `48376031489`, attempt 2).
-- Automated allowlist/APK checks: added; the arm64-only beta build is verified by CI.
-- APK: built and available from the workflow artifact and as a draft beta release.
+- GitHub Actions build: succeeds (run `48602605582`).
+- Automated allowlist/APK checks: passed (`F6NpuAllowlistTest` and `scripts/verify_f6_apk.py`).
+- APK: 136,980,175 bytes, SHA-256 `3be371aa8081952cb9a0189ebadc5940c0014c55e6da5c5e305dbd026938d1e6`.
+- Beta APK is attached to a draft pre-release.
 - On-device NPU verification: **pending**.
 
 This is an experiment, not a promise that SM8635 NPU works in every app build. Risks include the

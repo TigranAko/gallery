@@ -54,6 +54,8 @@ The APK is signed with the Android debug key. Only `arm64-v8a` is packaged.
 ### Known risks
 
 - On-device NPU verification is still pending.
+- Each CI run uses a fresh Android debug signing key, so installing a newer beta may require
+  uninstalling the previous one.
 - Qualcomm SELinux policy may deny access to `vendor_sysfs_soc:sku` on some firmware.
 - Newer Gallery versions (`1.0.24+`) use a newer `litertlm`; this branch intentionally stays on
   the `1.0.23` combination that matches the QNN 2.51.1 / dispatch 2.3.0 pair.
