@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 TigranAko
+# SPDX-License-Identifier: Apache-2.0
 """Verify the F6 NPU payload inside a release APK without an Android device.
 
 This validates the things that a misconfigured Gradle workflow usually breaks:

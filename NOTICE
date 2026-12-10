@@ -1,0 +1,19 @@
+Google AI Edge Gallery
+Copyright 2025 Google LLC
+
+This repository is an unofficial fork of the Google AI Edge Gallery project:
+https://github.com/google-ai-edge/gallery
+
+The upstream code is licensed under the Apache License, Version 2.0. See LICENSE.
+
+Modifications in this fork (branch f6-npu):
+Copyright 2026 TigranAko
+
+The release APK also contains third-party components with their own terms:
+- LiteRT and LiteRT-LM: Apache License 2.0.
+- Qualcomm QNN runtime libraries: subject to Qualcomm's license terms. They are taken from
+  the official Google AI Edge Gallery sm8550 APK for interoperability testing.
+- Gemma model weights are not bundled with the APK. They are downloaded separately and are
+  subject to the Gemma Terms of Use.
+
+This fork is not affiliated with or endorsed by Google or Qualcomm.
