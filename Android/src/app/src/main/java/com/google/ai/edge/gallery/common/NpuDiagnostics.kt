@@ -204,7 +204,6 @@ object NpuDiagnostics {
       appendLine("== Native libraries ==")
       val nativeDir = File(context.applicationInfo.nativeLibraryDir)
       appendLine("nativeLibraryDir=$nativeDir")
-      appendLine("extractNativeLibs=${context.applicationInfo.extractNativeLibs}")
       val libs =
         nativeDir.listFiles()?.filter { it.isFile && it.name.endsWith(".so") }?.sortedBy { it.name }
           ?: emptyList()
