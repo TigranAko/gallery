@@ -18,9 +18,9 @@ Poco F6). This branch adds it experimentally:
 | Component | Version / source |
 | --- | --- |
 | Upstream base | Gallery tag `1.0.23` |
-| LiteRT-LM | `0.18.1` |
-| LiteRT Qualcomm dispatch | `2.3.0` (`LiteRtDispatchGetApi`) |
-| Qualcomm QNN | `2.51.1`, Hexagon V73 libraries from the official `sm8550` APK |
+| LiteRT-LM | `0.18.1`, official 1.0.23 `sm8550` build |
+| LiteRT Qualcomm dispatch | official 1.0.23 `sm8550` build (`LiteRtDispatchGetApi`) |
+| Qualcomm QNN | `2.51.1`, Hexagon V73 libraries from the same official APK |
 | Model | `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm`, 690,143,232 bytes |
 | Model mirror | [ModelScope](https://modelscope.cn/models/litert-community/Gemma3-1B-IT) |
 | Allowlist | `sm8635` added to the `qualcomm_hexagon_v73` device-requirement group |
@@ -83,7 +83,7 @@ gh run download <run-id> -R TigranAko/gallery -n gallery-f6-npu
 ```
 
 See [F6_NPU.md](F6_NPU.md) for implementation details and
-[the beta release notes](docs/release-notes/v1.0.23-f6-npu-beta.1.md).
+[the beta release notes](docs/release-notes/v1.0.23-f6-npu-beta.2.md).
 
 ## Upstream and license
 

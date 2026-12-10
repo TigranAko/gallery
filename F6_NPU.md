@@ -80,10 +80,16 @@ A real NPU smoke test still requires the physical Poco F6.
 
 ## Status
 
-- GitHub Actions build: succeeds (run `48602605582`).
-- Automated allowlist/APK checks: passed (`F6NpuAllowlistTest` and `scripts/verify_f6_apk.py`).
-- APK: 136,980,175 bytes, SHA-256 `3be371aa8081952cb9a0189ebadc5940c0014c55e6da5c5e305dbd026938d1e6`.
-- Beta APK is attached to a draft pre-release.
+- Beta.1 reached the Qualcomm delegate but failed with `Failed to modify graph with delegate` /
+  `Failed to create invocation context`. The model hash was correct; the likely cause was mixing
+  Maven LiteRT-LM/dispatch with official QNN.
+- Beta.2 uses the complete native stack from the official 1.0.23 `sm8550` APK (QNN, dispatch and
+  LiteRT-LM). GitHub Actions run `48625360296` succeeds.
+- Automated allowlist/APK checks: passed (`F6NpuAllowlistTest` and `scripts/verify_f6_apk.py`,
+  including exact SHA-256 checks for all native libraries).
+- Beta.2 APK: 136,971,351 bytes, SHA-256
+  `0676f38b1dda18195b1c5f37ad8afc25f29be05d15c7ee94f0b69eec3608b218`.
+- Beta.2 APK is attached to a draft pre-release.
 - On-device NPU verification: **pending**.
 
 This is an experiment, not a promise that SM8635 NPU works in every app build. Risks include the
