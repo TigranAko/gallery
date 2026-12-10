@@ -14,6 +14,10 @@ jobs:
     name: Build Android APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      F6_KEYSTORE_PASSWORD: ${{ secrets.F6_KEYSTORE_PASSWORD }}
+      F6_KEY_ALIAS: ${{ secrets.F6_KEY_ALIAS }}
+      F6_KEY_PASSWORD: ${{ secrets.F6_KEY_PASSWORD }}
     defaults:
       run:
         working-directory: ./Android/src
@@ -26,6 +30,20 @@ jobs:
           java-version: "21"
       - name: Install Android SDK Platform 37
         run: echo "y" | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-37.0"
+      - name: Configure stable release signing
+        run: |
+          set -euo pipefail
+          if [ -z "${F6_KEYSTORE_BASE64:-}" ]; then
+            echo "::warning::F6_KEYSTORE_BASE64 is not set; the APK will be debug-signed."
+            exit 0
+          fi
+          install -d -m 700 "$RUNNER_TEMP/f6-signing"
+          printf '%s' "$F6_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/f6-signing/f6-release.p12"
+          chmod 600 "$RUNNER_TEMP/f6-signing/f6-release.p12"
+          echo "F6_KEYSTORE_FILE=$RUNNER_TEMP/f6-signing/f6-release.p12" >> "$GITHUB_ENV"
+          echo "Release keystore configured."
+        env:
+          F6_KEYSTORE_BASE64: ${{ secrets.F6_KEYSTORE_BASE64 }}
       - name: Fetch Qualcomm NPU runtime libraries
         run: |
           set -euo pipefail
@@ -74,6 +92,20 @@ jobs:
 
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK"
+      - name: Verify stable release signature
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          APKSIGNER=$(find "$ANDROID_HOME" -type f -name apksigner 2>/dev/null | sort -V | tail -1)
+          CERTS=$("$APKSIGNER" verify --print-certs "$APK" 2>&1)
+          echo "$CERTS"
+          if [ -n "${F6_KEYSTORE_FILE:-}" ]; then
+            echo "$CERTS" | grep -q \
+              'Signer #1 certificate SHA-256 digest: 51e40c1d28d29cc90f7af207ef1f3291293220c7ef76d507a1c803a220b1e299'
+            echo "Stable F6 NPU signing key confirmed."
+          else
+            echo "::warning::Signing secrets are unavailable; APK is debug-signed."
+          fi
       - name: Print APK SHA256
         run: sha256sum app/build/outputs/apk/release/app-release.apk
       - name: Upload APK

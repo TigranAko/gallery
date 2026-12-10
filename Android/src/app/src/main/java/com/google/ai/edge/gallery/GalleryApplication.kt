@@ -18,6 +18,7 @@ package com.google.ai.edge.gallery
 
 import android.app.Application
 import android.os.Process
+import com.google.ai.edge.gallery.common.NpuDiagnostics
 import com.google.ai.edge.gallery.data.DataStoreRepository
 import com.google.ai.edge.gallery.notifications.NotificationScheduleManager
 import com.google.ai.edge.gallery.services.tts.TtsMemoryTrimCallbacks
@@ -41,6 +42,8 @@ class GalleryApplication : Application() {
       return
     }
     super.onCreate()
+    // Keep a continuous, app-local logcat capture for NPU diagnostics and crash triage.
+    NpuDiagnostics.startCapture(this)
     registerComponentCallbacks(ttsMemoryTrimCallbacks)
     // Initialize the notification schedule manager to load the scheduled notifications from the
     // disk.

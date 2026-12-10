@@ -61,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.ai.edge.gallery.BuildConfig
 import com.google.ai.edge.gallery.R
+import com.google.ai.edge.gallery.common.NpuDiagnostics
 import com.google.ai.edge.gallery.proto.Theme
 import com.google.ai.edge.gallery.services.asr.AsrEngineType
 import com.google.ai.edge.gallery.ui.common.ClickableLink
@@ -97,6 +99,9 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.min
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val THEME_OPTIONS = listOf(Theme.THEME_AUTO, Theme.THEME_LIGHT, Theme.THEME_DARK)
 
@@ -121,6 +126,8 @@ fun SettingsDialog(
   val focusRequester = remember { FocusRequester() }
   val interactionSource = remember { MutableInteractionSource() }
   var showTos by remember { mutableStateOf(false) }
+  var diagnosticsResult by remember { mutableStateOf<String?>(null) }
+  val coroutineScope = rememberCoroutineScope()
 
   LaunchedEffect(Unit) { modelManagerViewModel.checkAsrEngineSupport() }
 
@@ -278,6 +285,51 @@ fun SettingsDialog(
                 },
               )
             }
+
+          // NPU diagnostics.
+          Column(
+            modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              "NPU diagnostics",
+              style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+            )
+            Text(
+              "Saves the app logcat, device info and native library hashes to Downloads.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+              onClick = {
+                diagnosticsResult = "Saving..."
+                coroutineScope.launch {
+                  val fileName =
+                    withContext(Dispatchers.IO) {
+                      NpuDiagnostics.save(context.applicationContext, reason = "manual")
+                    }
+                  diagnosticsResult =
+                    if (fileName != null) {
+                      "Saved to Downloads/$fileName"
+                    } else {
+                      "Failed to save diagnostics, check logcat"
+                    }
+                }
+              }
+            ) {
+              Text("Save diagnostic logs")
+            }
+            val result = diagnosticsResult
+            if (result != null) {
+              Text(
+                result,
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                  if (result.startsWith("Saved")) MaterialTheme.colorScheme.onSurfaceVariant
+                  else MaterialTheme.colorScheme.error,
+              )
+            }
+          }
 
           // HF Token management.
           Column(

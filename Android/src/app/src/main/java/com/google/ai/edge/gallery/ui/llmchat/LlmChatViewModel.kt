@@ -32,6 +32,7 @@ import com.google.ai.edge.gallery.agent.sessions.ContextCompactionSource
 import com.google.ai.edge.gallery.agent.sessions.LlmSessionManager
 import com.google.ai.edge.gallery.agent.sessions.formatAttachedFilePrompt
 import com.google.ai.edge.gallery.agent.sessions.generateSessionId
+import com.google.ai.edge.gallery.common.NpuDiagnostics
 import com.google.ai.edge.gallery.common.SystemPromptHelper
 import com.google.ai.edge.gallery.common.metrics.InferenceMetrics
 import com.google.ai.edge.gallery.common.metrics.MetricsTracker
@@ -690,6 +691,22 @@ open class LlmChatViewModelBase(
 
     // Show error message.
     addMessage(model = model, message = ChatMessageError(content = errorMessage))
+
+    // Persist diagnostics to Downloads so NPU failures can be inspected without adb.
+    viewModelScope.launch(Dispatchers.IO) {
+      val savedFile =
+        NpuDiagnostics.save(
+          context = context.applicationContext,
+          reason = "chat-error",
+          extra = "task=${task.id}\nmodel=${model.name}\nerror=$errorMessage",
+        )
+      if (savedFile != null) {
+        addMessage(
+          model = model,
+          message = ChatMessageInfo(content = "Diagnostic log saved to Downloads/$savedFile"),
+        )
+      }
+    }
 
     // Clean up and re-initialize.
     viewModelScope.launch(Dispatchers.Default) {

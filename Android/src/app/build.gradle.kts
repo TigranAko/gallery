@@ -36,7 +36,7 @@ android {
     applicationId = "com.google.aiedge.gallery"
     minSdk = 31
     targetSdk = 37
-    versionCode = 53
+    versionCode = 54
     versionName = "1.0.23"
 
     // The Qualcomm V73 runtime and the Poco F6 target are arm64-only. Keeping other ABIs would
@@ -55,11 +55,28 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  // Stable release signing is provided by the CI workflow through environment variables.
+  // Local builds without the keystore fall back to the debug key.
+  val releaseKeystorePath = System.getenv("F6_KEYSTORE_FILE")
+
+  signingConfigs {
+    create("release") {
+      if (!releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()) {
+        storeFile = file(releaseKeystorePath)
+        storePassword = System.getenv("F6_KEYSTORE_PASSWORD")
+        keyAlias = System.getenv("F6_KEY_ALIAS") ?: "f6npu"
+        keyPassword = System.getenv("F6_KEY_PASSWORD") ?: System.getenv("F6_KEYSTORE_PASSWORD")
+      }
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      signingConfig = signingConfigs.getByName("debug")
+      val hasReleaseSigning =
+        !releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()
+      signingConfig = signingConfigs.getByName(if (hasReleaseSigning) "release" else "debug")
     }
   }
   compileOptions {
