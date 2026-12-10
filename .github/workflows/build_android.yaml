@@ -32,16 +32,17 @@ jobs:
           mkdir -p app/src/main/jniLibs/arm64-v8a
           curl -L --fail --retry 3 -o /tmp/gallery-sm8550.apk \
             https://github.com/google-ai-edge/gallery/releases/download/1.0.23/ai_edge_gallery_app_sm8550.apk
+          # Use the complete native stack that Google shipped in 1.0.23 for the
+          # Gemma3-1B-IT NPU model: QNN 2.51.1, the matching dispatch library and
+          # the matching LiteRT-LM JNI build. Mixing Maven and official builds
+          # can make QNN fail with "Failed to create invocation context".
           unzip -j /tmp/gallery-sm8550.apk \
             'lib/arm64-v8a/libQnnHtp.so' \
             'lib/arm64-v8a/libQnnHtpV73Skel.so' \
             'lib/arm64-v8a/libQnnHtpV73Stub.so' \
             'lib/arm64-v8a/libQnnSystem.so' \
-            -d app/src/main/jniLibs/arm64-v8a/
-          curl -L --fail --retry 3 -o /tmp/litert-npu-runtime-qualcomm-2.3.0.aar \
-            https://dl.google.com/dl/android/maven2/com/google/ai/edge/litert/litert-npu-runtime-qualcomm/2.3.0/litert-npu-runtime-qualcomm-2.3.0.aar
-          unzip -j /tmp/litert-npu-runtime-qualcomm-2.3.0.aar \
-            'jni/arm64-v8a/libLiteRtDispatch_Qualcomm.so' \
+            'lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so' \
+            'lib/arm64-v8a/liblitertlm_jni.so' \
             -d app/src/main/jniLibs/arm64-v8a/
           ls -l app/src/main/jniLibs/arm64-v8a/
       - name: Build

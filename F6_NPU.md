@@ -21,19 +21,17 @@ Commit [`06a2d37d`](https://github.com/TigranAko/gallery/commit/06a2d37d19a5f889
   - Enables `jniLibs.useLegacyPackaging` so the QNN `.so` files are extracted to
     `nativeLibraryDir`, where LiteRT-LM loads the Qualcomm dispatch library.
 - `.github/workflows/build_android.yaml`
-  - Downloads QNN 2.51.1 V73 libraries from the official `ai_edge_gallery_app_sm8550.apk` (1.0.23).
-  - Downloads `libLiteRtDispatch_Qualcomm.so` from
-    `litert-npu-runtime-qualcomm:2.3.0` (the version that exposes `LiteRtDispatchGetApi` expected
-    by `litertlm 0.18.1`).
+  - Downloads the complete native stack from the official `ai_edge_gallery_app_sm8550.apk` (1.0.23):
+    QNN 2.51.1 V73, `libLiteRtDispatch_Qualcomm.so` and `liblitertlm_jni.so`.
   - Builds `assembleRelease` and uploads the `gallery-f6-npu` artifact.
 
 ## Compatibility choice
 
 This branch intentionally stays on upstream tag `1.0.23`:
 
-- `litertlm-android` 0.18.1
-- LiteRT Qualcomm dispatch 2.3.0
-- Qualcomm QNN 2.51.1 (Hexagon V73)
+- `litertlm-android` 0.18.1 (official 1.0.23 `sm8550` build)
+- LiteRT Qualcomm dispatch from the official 1.0.23 `sm8550` APK
+- Qualcomm QNN 2.51.1 (Hexagon V73) from the same APK
 - Gemma3-1B-IT q4, 1280-token KV cache, model mirrored on ModelScope
 
 The mirrored model file was downloaded and checked: 690,143,232 bytes, starts with the `LITERTLM`

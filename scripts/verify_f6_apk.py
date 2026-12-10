@@ -6,23 +6,44 @@
 This validates the things that a misconfigured Gradle workflow usually breaks:
 the QNN V73 libraries, the LiteRT Qualcomm dispatch library, compressed native
 libs (so Android extracts them to nativeLibraryDir) and an arm64-only APK.
+
+The sizes and hashes are the ones from the official Google AI Edge Gallery
+1.0.23 sm8550 APK. Using that exact native stack keeps LiteRT-LM, dispatch and
+QNN on the versions Google shipped together with the Gemma3-1B-IT NPU model.
 """
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import zipfile
 
+# path -> (size, sha256) from ai_edge_gallery_app_sm8550.apk (1.0.23).
 EXPECTED_LIBS = {
-    # Qualcomm QNN 2.51.1, taken from ai_edge_gallery_app_sm8550.apk (1.0.23).
-    "lib/arm64-v8a/libQnnHtp.so": 4_158_352,
-    "lib/arm64-v8a/libQnnHtpV73Skel.so": 13_018_320,
-    "lib/arm64-v8a/libQnnHtpV73Stub.so": 802_632,
-    "lib/arm64-v8a/libQnnSystem.so": 4_125_232,
-    # LiteRT dispatch 2.3.0 (LiteRtDispatchGetApi).
-    "lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so": 445_712,
-    # LiteRT-LM 0.18.1.
-    "lib/arm64-v8a/liblitertlm_jni.so": 22_155_680,
+    "lib/arm64-v8a/libQnnHtp.so": (
+        4_158_352,
+        "62e0fe3866e4c7d32d4313ff43bb590d413518975166e23f4b6652b5cc6d69c2",
+    ),
+    "lib/arm64-v8a/libQnnHtpV73Skel.so": (
+        13_018_320,
+        "c1e3e23ef676f092d69aa4a32301af78014ca19828a7020d56019d2eae832426",
+    ),
+    "lib/arm64-v8a/libQnnHtpV73Stub.so": (
+        802_632,
+        "ad2864e39b7b22d6e3f663c8128d61dab755e72240291d9d5acb2f7b9cceaead",
+    ),
+    "lib/arm64-v8a/libQnnSystem.so": (
+        4_125_232,
+        "199371bf2d3e61188bdfd19fbc6c34273d53ba11794444d85ef60e482807ce54",
+    ),
+    "lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so": (
+        461_768,
+        "146d02038a225b388dea04b4347070c4d2eaf5863051cab36e9a89969b101eaa",
+    ),
+    "lib/arm64-v8a/liblitertlm_jni.so": (
+        21_846_144,
+        "789dde0dc7cb750df34c4e2586b68aabb34db4701d4cd7e911a893ac5fab567c",
+    ),
 }
 
 
@@ -47,7 +68,7 @@ def main() -> None:
             if required not in names:
                 fail(f"missing {required}")
 
-        for path, expected_size in EXPECTED_LIBS.items():
+        for path, (expected_size, expected_sha) in EXPECTED_LIBS.items():
             info = apk.getinfo(path) if path in names else None
             if info is None:
                 fail(f"missing native library: {path}")
@@ -55,6 +76,12 @@ def main() -> None:
                 fail(
                     f"unexpected size for {path}: {info.file_size} "
                     f"(expected {expected_size})"
+                )
+            actual_sha = hashlib.sha256(apk.read(path)).hexdigest()
+            if actual_sha != expected_sha:
+                fail(
+                    f"unexpected SHA-256 for {path}: {actual_sha} "
+                    f"(expected {expected_sha})"
                 )
             if info.compress_type != zipfile.ZIP_DEFLATED:
                 fail(
