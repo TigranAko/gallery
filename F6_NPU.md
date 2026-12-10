@@ -36,6 +36,10 @@ This branch intentionally stays on upstream tag `1.0.23`:
 - Qualcomm QNN 2.51.1 (Hexagon V73)
 - Gemma3-1B-IT q4, 1280-token KV cache, model mirrored on ModelScope
 
+The mirrored model file was downloaded and checked: 690,143,232 bytes, starts with the `LITERTLM`
+magic and has SHA-256
+`29426fd343eaeac9d54d67ca2bf72fce8c1f0cce947757e5e9c8009bcf5e72af`.
+
 `main` uses a newer `litertlm` (0.20.1). Do not merge `main` into this branch without
 re-validating the dispatch/QNN API combination.
 

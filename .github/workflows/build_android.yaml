@@ -47,7 +47,7 @@ jobs:
       - name: Build
         run: ./gradlew assembleRelease --stacktrace
       - name: Run F6 NPU allowlist unit test
-        run: ./gradlew :app:testReleaseUnitTest --tests '*F6NpuAllowlistTest*' --stacktrace
+        run: ./gradlew :app:testDebugUnitTest --tests '*F6NpuAllowlistTest*' --stacktrace
       - name: Verify F6 NPU APK payload
         run: |
           set -euo pipefail
