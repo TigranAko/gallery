@@ -1,0 +1,81 @@
+name: Assemble F6 NPU model
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag with the model parts
+        required: true
+        default: f6-npu-models-v1
+      asset:
+        description: Final model asset name
+        required: true
+        default: Gemma3-1B-IT_q8_srq_sm8635.litertlm
+      expected_size:
+        description: Expected final asset size in bytes
+        required: true
+        default: "1024721184"
+      expected_sha256:
+        description: Expected final asset SHA-256
+        required: true
+        default: "16430b9e535c072ded4010bc92506d0c75837d4ad0e4624ca743a656e493e682"
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download model parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p parts
+          gh release download "${{ inputs.tag }}" \
+            -R "${{ github.repository }}" \
+            --pattern 'part-*' \
+            --dir parts
+          ls -l parts | head -5
+          echo "part count: $(find parts -type f | wc -l)"
+
+      - name: Concatenate and verify
+        run: |
+          set -euo pipefail
+          : > "${{ inputs.asset }}"
+          for f in $(find parts -maxdepth 1 -type f -name 'part-*' | sort); do
+            cat "$f" >> "${{ inputs.asset }}"
+          done
+          size=$(stat -c %s "${{ inputs.asset }}")
+          echo "assembled size: $size"
+          test "$size" = "${{ inputs.expected_size }}"
+          sha=$(sha256sum "${{ inputs.asset }}" | awk '{print $1}')
+          echo "assembled sha256: $sha"
+          test "$sha" = "${{ inputs.expected_sha256 }}"
+
+      - name: Upload final model asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release upload "${{ inputs.tag }}" "${{ inputs.asset }}" \
+            -R "${{ github.repository }}" --clobber
+
+      - name: Delete part assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}" \
+            --jq '.assets[] | select(.name | startswith("part-")) | .id' |
+          while read -r id; do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/assets/$id"
+          done
+
+      - name: Show final asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases/tags/${{ inputs.tag }}" \
+            --jq '.assets[] | {name, size, state}'
