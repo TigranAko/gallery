@@ -121,5 +121,10 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
   SHA-256 `e75c41e3...`).
 - Beta.4 (versionCode 55) updates to LiteRT-LM 0.21.0 + LiteRT NPU runtime 2.5.0 + QNN 2.53.0,
   adds **Compile model for this NPU**, and moves the SRQ/Q8 scripts into the repository.
-  Build/test results are recorded after CI completes.
-- On-device NPU verification of the installed beta APK: **pending**.
+  GitHub Actions run `51259287592` (commit `bcd54157`) succeeded: `F6NpuAllowlistTest` passed,
+  `scripts/verify_f6_apk.py` passed all checks, and the stable signing key was confirmed.
+  APK: 176,414,348 bytes, SHA-256
+  `fe15918d22155b472f173a75453c547ede2f940b94ca319f15de20c9c4ceea65`
+  (artifact zip 111,545,469 bytes, SHA-256
+  `8d74ba63b3b2010adcb600e7ef4ece951168cf61aa635407c13bbe850aca5819`).
+- On-device NPU verification of the installed beta.4 APK (chat, compile, benchmark): **pending**.
