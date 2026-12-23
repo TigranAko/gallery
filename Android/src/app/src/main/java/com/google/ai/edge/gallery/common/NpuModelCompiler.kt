@@ -23,6 +23,7 @@ import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -193,6 +194,7 @@ object NpuModelCompiler {
 
   private data class CompileOutcome(val success: Boolean, val message: String, val detail: String = "")
 
+  @OptIn(ExperimentalApi::class)
   private fun compileBlocking(
     context: Context,
     target: CompileTarget,
