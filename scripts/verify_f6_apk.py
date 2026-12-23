@@ -4,12 +4,10 @@
 """Verify the F6 NPU payload inside a release APK without an Android device.
 
 This validates the things that a misconfigured Gradle workflow usually breaks:
-the QNN V73 libraries, the LiteRT Qualcomm dispatch library, compressed native
-libs (so Android extracts them to nativeLibraryDir) and an arm64-only APK.
-
-The sizes and hashes are the ones from the official Google AI Edge Gallery
-1.0.23 sm8550 APK. Using that exact native stack keeps LiteRT-LM, dispatch and
-QNN on the versions Google shipped together with the Gemma3-1B-IT NPU model.
+the QNN V73 runtime (including the Prepare library used for on-device JIT
+compilation), the LiteRT 2.5.0 Qualcomm compiler plugin and dispatch library,
+the LiteRT-LM 0.21.0 JNI, compressed native libs (so Android extracts them to
+nativeLibraryDir) and an arm64-only APK.
 """
 
 from __future__ import annotations
@@ -18,31 +16,42 @@ import hashlib
 import sys
 import zipfile
 
-# path -> (size, sha256) from ai_edge_gallery_app_sm8550.apk (1.0.23).
+# path -> (size, sha256) for the F6 beta.4 native stack:
+#   litert-npu-runtime-qualcomm 2.5.0 (Maven, pinned in the workflow)
+#   qnn-runtime 2.53.0 (Maven Central, pinned in the workflow)
+#   litertlm-android 0.21.0 (Gradle AAR)
 EXPECTED_LIBS = {
-    "lib/arm64-v8a/libQnnHtp.so": (
-        4_158_352,
-        "62e0fe3866e4c7d32d4313ff43bb590d413518975166e23f4b6652b5cc6d69c2",
-    ),
-    "lib/arm64-v8a/libQnnHtpV73Skel.so": (
-        13_018_320,
-        "c1e3e23ef676f092d69aa4a32301af78014ca19828a7020d56019d2eae832426",
-    ),
-    "lib/arm64-v8a/libQnnHtpV73Stub.so": (
-        802_632,
-        "ad2864e39b7b22d6e3f663c8128d61dab755e72240291d9d5acb2f7b9cceaead",
-    ),
-    "lib/arm64-v8a/libQnnSystem.so": (
-        4_125_232,
-        "199371bf2d3e61188bdfd19fbc6c34273d53ba11794444d85ef60e482807ce54",
+    "lib/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so": (
+        969_880,
+        "bf201f63d202f0a162ea4e8526691b18b67f7e1b657cdb33215925bd2d5b5b98",
     ),
     "lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so": (
-        461_768,
-        "146d02038a225b388dea04b4347070c4d2eaf5863051cab36e9a89969b101eaa",
+        494_744,
+        "fd9bf0a5f08ead80557e8a51f29381abdec750e3db49f18985354a0b5cde126e",
+    ),
+    "lib/arm64-v8a/libQnnHtp.so": (
+        5_124_472,
+        "327c4d8d0fde344f179e01a45d5f1a87ceb8b2781dc832ee40a16b00ad6354a3",
+    ),
+    "lib/arm64-v8a/libQnnHtpPrepare.so": (
+        91_626_448,
+        "76c4c6aebd2a8b2d1b124c883204fec671eb3b8294a9efe95f47b60198a54757",
+    ),
+    "lib/arm64-v8a/libQnnHtpV73Skel.so": (
+        20_852_764,
+        "ca2a2b232060b49d521db80ec76ab32bb8e3485975ae4e1858f6fc4bc3985e9c",
+    ),
+    "lib/arm64-v8a/libQnnHtpV73Stub.so": (
+        816_224,
+        "7398b503abec7f3d8b835cdb06787c8e253b7e6527ed1926d7a5bcd969ac27cb",
+    ),
+    "lib/arm64-v8a/libQnnSystem.so": (
+        4_319_464,
+        "edb7a38e50fb1351aa45a21150bf7b21f04ee9ff1276d4e420c23d5462141de3",
     ),
     "lib/arm64-v8a/liblitertlm_jni.so": (
-        21_846_144,
-        "789dde0dc7cb750df34c4e2586b68aabb34db4701d4cd7e911a893ac5fab567c",
+        10_005_600,
+        "4180e9a025a2e527d0fa4e3f81a43127e6b3645e4e3f2bd591e0c2efc368d189",
     ),
 }
 
@@ -101,11 +110,29 @@ def main() -> None:
             fail(f"APK is not arm64-only; found ABIs: {abis}")
         print("  ok arm64-v8a only")
 
-        # LiteRtDispatchGetApi is the ABI that litertlm 0.18.1 calls.
+        # LiteRT 2.5.0's JNI needs libLiteRt.so from litert-ynnpack.
+        if "lib/arm64-v8a/libLiteRt.so" not in names:
+            fail("missing libLiteRt.so required by litertlm 0.21.0")
+        print("  ok libLiteRt.so present")
+
+        # litertlm 0.21.0 uses LiteRtDispatchQueryInterface, not the old
+        # LiteRtDispatchGetApi entry point.
         dispatch = apk.read("lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so")
-        if b"LiteRtDispatchGetApi" not in dispatch:
-            fail("dispatch library does not export LiteRtDispatchGetApi")
-        print("  ok dispatch exposes LiteRtDispatchGetApi")
+        if b"LiteRtDispatchQueryInterface" not in dispatch:
+            fail("dispatch library does not export LiteRtDispatchQueryInterface")
+        print("  ok dispatch exposes LiteRtDispatchQueryInterface")
+
+        plugin = apk.read("lib/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so")
+        if b"LiteRtCompilerPluginQueryInterface" not in plugin:
+            fail("compiler plugin does not export LiteRtCompilerPluginQueryInterface")
+        if b"SM8635" not in plugin:
+            fail("compiler plugin does not contain SM8635 support")
+        print("  ok compiler plugin exposes the interface and supports SM8635")
+
+        jni = apk.read("lib/arm64-v8a/liblitertlm_jni.so")
+        if b"Setting compiler plugin library path" not in jni:
+            fail("liblitertlm_jni.so is not the LiteRT-LM 0.21.0 build")
+        print("  ok JNI supports compiler plugin loading")
 
     print("F6 NPU APK payload verified.")
 

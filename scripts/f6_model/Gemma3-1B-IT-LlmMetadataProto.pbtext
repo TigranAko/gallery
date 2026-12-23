@@ -1,0 +1,23 @@
+start_token {
+  token_ids {
+    ids: 2
+  }
+}
+stop_tokens {
+  token_str: "<end_of_turn>"
+}
+stop_tokens {
+  token_ids {
+    ids: 1
+  }
+}
+prompt_templates {
+  user {
+    prefix: "<start_of_turn>user\n"
+    suffix: "<end_of_turn>\n"
+  }
+  model {
+    prefix: "<start_of_turn>model\n"
+    suffix: "<end_of_turn>\n"
+  }
+}

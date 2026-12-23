@@ -19,6 +19,7 @@ package com.google.ai.edge.gallery.ui.llmchat
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.google.ai.edge.gallery.common.NpuModelCompiler
 import com.google.ai.edge.gallery.common.cleanUpMediapipeTaskErrorMessage
 import com.google.ai.edge.gallery.common.metrics.InferenceStatus
 import com.google.ai.edge.gallery.common.metrics.MetricsTracker
@@ -148,6 +149,8 @@ object LlmChatModelHelper : LlmModelHelper {
     Log.d(TAG, "Preferred backend: $preferredBackend")
 
     val modelPath = model.getPath(context = context)
+    val isNpu =
+      model.currentAccelerator == Accelerator.NPU || model.currentAccelerator == Accelerator.TPU
     val engineConfig =
       EngineConfig(
         modelPath = modelPath,
@@ -156,9 +159,13 @@ object LlmChatModelHelper : LlmModelHelper {
         audioBackend = if (shouldEnableAudio) Backend.CPU() else null, // must be CPU for Gemma 3n
         maxNumTokens = maxTokens,
         cacheDir =
-          if (modelPath.startsWith("/data/local/tmp"))
-            context.getExternalFilesDir(null)?.absolutePath
-          else null,
+          when {
+            modelPath.startsWith("/data/local/tmp") ->
+              context.getExternalFilesDir(null)?.absolutePath
+            // Share the persistent JIT cache with "Compile model for this NPU".
+            isNpu -> NpuModelCompiler.cacheDir(context).absolutePath
+            else -> null
+          },
       )
 
     var supportsSpeculativeDecoding = false

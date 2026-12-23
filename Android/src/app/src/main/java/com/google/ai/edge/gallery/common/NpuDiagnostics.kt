@@ -54,9 +54,11 @@ object NpuDiagnostics {
   private val KEY_NATIVE_LIBS =
     listOf(
       "liblitertlm_jni.so",
+      "libLiteRt.so",
       "libLiteRtDispatch_Qualcomm.so",
       "libLiteRtCompilerPlugin_Qualcomm.so",
       "libQnnHtp.so",
+      "libQnnHtpPrepare.so",
       "libQnnHtpV73Skel.so",
       "libQnnHtpV73Stub.so",
       "libQnnSystem.so",
@@ -248,6 +250,28 @@ object NpuDiagnostics {
     target.mkdirs()
     for (file in currentFiles) {
       file.renameTo(File(target, file.name))
+    }
+  }
+
+  /**
+   * Returns the last [maxBytes] of the current session's app logcat capture. Used by the
+   * in-app NPU compiler to show live progress without reading system logcat again.
+   */
+  fun recentLogcat(context: Context, maxBytes: Int = 4096): String {
+    val file = File(logcatDir(context.applicationContext), LOGCAT_FILE)
+    if (!file.isFile) return ""
+    val length = file.length()
+    if (length <= 0) return ""
+    val take = minOf(length, maxBytes.toLong()).toInt()
+    return try {
+      val bytes = ByteArray(take)
+      RandomAccessFile(file, "r").use { raf ->
+        raf.seek(length - take)
+        raf.readFully(bytes)
+      }
+      String(bytes, Charsets.UTF_8)
+    } catch (t: Throwable) {
+      ""
     }
   }
 

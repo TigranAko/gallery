@@ -16,8 +16,9 @@ embedding slice cannot be tiled into 4 MB VTCM.
 
 This script patches the FlatBuffer in place (no size change):
 
-* drops prefill signatures above --max-prefill and clears the operators of the
-  now-unreachable subgraphs;
+* drops prefill signatures above --max-prefill and clears all but the first
+  operator of the now-unreachable subgraphs.  A fully empty operator vector
+  makes LiteRT's JIT reserializer crash, so one harmless RESHAPE is kept;
 * rewrites every 4096 dimension in tensor shapes, shape signatures and
   int32/int64 constant tensors to --kv-size, so the KV cache, masks,
   attention scores, RESHAPE targets and the position constants all agree on
@@ -249,10 +250,30 @@ def main() -> None:
         help="keep prefill signatures up to this length (default: 512)",
     )
     parser.add_argument(
+        "--min-prefill",
+        type=int,
+        default=0,
+        help=(
+            "drop prefill signatures below this length (default: 0 keeps all). "
+            "Use 128 to keep only the chunked-prefill signature, which also "
+            "reduces the number of graphs grouped into one QNN context."
+        ),
+    )
+    parser.add_argument(
         "--kv-size",
         type=int,
         default=1024,
         help="new KV cache length in tokens (default: 1024)",
+    )
+    parser.add_argument(
+        "--keep-ops",
+        type=int,
+        default=1,
+        help=(
+            "leading operators to keep in dropped prefill subgraphs "
+            "(default: 1). LiteRT's JIT reserializer dereferences the operator "
+            "vector of every subgraph and crashes on fully empty ones."
+        ),
     )
     args = parser.parse_args()
 
@@ -274,7 +295,10 @@ def main() -> None:
             definition = vector_element(data, signature_vector, index)
             key = table_string(data, definition, SIGNATURE_DEF_KEY) or ""
             match = re.fullmatch(r"prefill_(\d+)", key)
-            if match and int(match.group(1)) > args.max_prefill:
+            if match and (
+                int(match.group(1)) > args.max_prefill
+                or int(match.group(1)) < args.min_prefill
+            ):
                 dropped.append(key)
                 subgraph_offset = table_field(
                     data, definition, SIGNATURE_DEF_SUBGRAPH_INDEX
@@ -298,10 +322,11 @@ def main() -> None:
                 subgraph = vector_element(data, subgraphs[0], subgraph_index)
                 operators = table_vector(data, subgraph, SUBGRAPH_OPERATORS)
                 if operators and operators[1]:
-                    struct.pack_into("<I", data, operators[0], 0)
+                    kept = min(args.keep_ops, operators[1])
+                    struct.pack_into("<I", data, operators[0], kept)
                     print(
                         f"cleared subgraph {subgraph_index} operators "
-                        f"({operators[1]} ops)"
+                        f"({operators[1]} -> {kept} ops)"
                     )
 
         changed = changed_values = 0
