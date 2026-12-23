@@ -214,6 +214,7 @@ object NpuModelCompiler {
         "libQnnHtpPrepare.so",
         "libQnnHtpV73Skel.so",
         "libQnnSystem.so",
+        "libf6npu_patch.so",
       )
     val missingLibs = requiredLibs.filter { !File(nativeDir, it).isFile }
     if (missingLibs.isNotEmpty()) {
@@ -237,6 +238,12 @@ object NpuModelCompiler {
       )
     }
 
+    if (F6NpuPatch.isTargetDevice && !F6NpuPatch.ensureLoaded()) {
+      return CompileOutcome(
+        false,
+        "Failed to load libf6npu_patch.so (SM8635 FP16 capability patch)",
+      )
+    }
     val startNs = System.nanoTime()
     var initialized = false
     var failure: Throwable? = null
@@ -306,6 +313,7 @@ object NpuModelCompiler {
       appendLine("== NPU compile ==")
       appendLine("runtime=LiteRT-LM $LITERTLM_VERSION, LiteRT NPU $NPU_RUNTIME_VERSION, QNN $QNN_VERSION")
       appendLine("soc=${Build.SOC_MODEL} hardware=${Build.HARDWARE} abis=${Build.SUPPORTED_ABIS.joinToString(",")}")
+      appendLine("f6_patch=${F6NpuPatch.status()}")
       appendLine("target_name=${target.displayName}")
       appendLine("target_path=${target.path}")
       appendLine("target_size_bytes=${target.fileSizeBytes}")

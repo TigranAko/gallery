@@ -20,6 +20,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.ai.edge.gallery.BuildConfig
+import com.google.ai.edge.gallery.common.F6NpuPatch
 import com.google.ai.edge.gallery.data.DataStoreRepository
 import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.di.DefaultDispatcher
@@ -163,8 +164,12 @@ open class BenchmarkViewModel(
           needCleanUpCacheDir = false
         }
         Log.d(TAG, "Using benchmark cache dir: $cacheDirPath")
+        val acceleratorLower = accelerator.lowercase()
+        if (acceleratorLower == "npu" || acceleratorLower == "tpu") {
+          F6NpuPatch.ensureLoaded()
+        }
         val backend: Backend =
-          when (accelerator.lowercase()) {
+          when (acceleratorLower) {
             "gpu" -> Backend.GPU()
             "npu",
             "tpu" -> Backend.NPU(nativeLibraryDir = appContext.applicationInfo.nativeLibraryDir)

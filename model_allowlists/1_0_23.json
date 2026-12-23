@@ -515,7 +515,7 @@
       "name": "Gemma3-1B-IT NPU",
       "modelId": "litert-community/Gemma3-1B-IT",
       "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
-      "description": "Gemma 3 1B IT running on the Qualcomm Hexagon NPU (v73, SM8550/SM8635) via LiteRT-LM. 1280-token context.",
+      "description": "Gemma 3 1B IT running on the Qualcomm Hexagon NPU (v73) via LiteRT-LM with a 1280-token context. On SM8550 this is the precompiled Q4 model. On SM8635 (Poco F6) it is an SRQ INT16/INT8 model compiled on-device by Settings → Compile model for this NPU.",
       "sizeInBytes": 690143232,
       "minDeviceMemoryInGb": 6,
       "commitHash": "a9bd85643f05cdb1e5cd5af7ba4e74b0e8210ca0",
@@ -538,9 +538,9 @@
           "sizeInBytes": 690143232
         },
         "sm8635": {
-          "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
-          "url": "https://modelscope.cn/models/litert-community/Gemma3-1B-IT/resolve/main/Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
-          "sizeInBytes": 690143232
+          "modelFile": "Gemma3-1B-IT_q8_srq_sm8635.litertlm",
+          "url": "https://github.com/TigranAko/gallery/releases/download/f6-npu-models-v1/Gemma3-1B-IT_q8_srq_sm8635.litertlm",
+          "sizeInBytes": 1024721184
         }
       }
     }

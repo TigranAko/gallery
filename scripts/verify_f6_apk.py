@@ -6,8 +6,9 @@
 This validates the things that a misconfigured Gradle workflow usually breaks:
 the QNN V73 runtime (including the Prepare library used for on-device JIT
 compilation), the LiteRT 2.5.0 Qualcomm compiler plugin and dispatch library,
-the LiteRT-LM 0.21.0 JNI, compressed native libs (so Android extracts them to
-nativeLibraryDir) and an arm64-only APK.
+the LiteRT-LM 0.21.0 JNI, the SM8635 FP16-capability patch helper,
+compressed native libs (so Android extracts them to nativeLibraryDir) and an
+arm64-only APK.
 """
 
 from __future__ import annotations
@@ -16,10 +17,11 @@ import hashlib
 import sys
 import zipfile
 
-# path -> (size, sha256) for the F6 beta.4 native stack:
+# path -> (size, sha256) for the F6 beta.5 native stack:
 #   litert-npu-runtime-qualcomm 2.5.0 (Maven, pinned in the workflow)
 #   qnn-runtime 2.53.0 (Maven Central, pinned in the workflow)
 #   litertlm-android 0.21.0 (Gradle AAR)
+#   libf6npu_patch.so (built from Android/src/app/src/main/cpp/f6_npu_patch.c)
 EXPECTED_LIBS = {
     "lib/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so": (
         969_880,
@@ -52,6 +54,10 @@ EXPECTED_LIBS = {
     "lib/arm64-v8a/liblitertlm_jni.so": (
         10_005_600,
         "4180e9a025a2e527d0fa4e3f81a43127e6b3645e4e3f2bd591e0c2efc368d189",
+    ),
+    "lib/arm64-v8a/libf6npu_patch.so": (
+        10_624,
+        "f8303c193682ac4d790768224d3cf8f2fd176471b213e7a27fa801b9c453ec03",
     ),
 }
 
@@ -133,6 +139,11 @@ def main() -> None:
         if b"Setting compiler plugin library path" not in jni:
             fail("liblitertlm_jni.so is not the LiteRT-LM 0.21.0 build")
         print("  ok JNI supports compiler plugin loading")
+
+        patch = apk.read("lib/arm64-v8a/libf6npu_patch.so")
+        if b"libf6npu_patch.so" not in patch or b"SM8635" not in patch:
+            fail("libf6npu_patch.so does not contain the SM8635 capability patch")
+        print("  ok SM8635 FP16 capability patch helper present")
 
     print("F6 NPU APK payload verified.")
 

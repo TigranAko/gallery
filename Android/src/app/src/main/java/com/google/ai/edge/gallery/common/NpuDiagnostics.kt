@@ -62,6 +62,7 @@ object NpuDiagnostics {
       "libQnnHtpV73Skel.so",
       "libQnnHtpV73Stub.so",
       "libQnnSystem.so",
+      "libf6npu_patch.so",
     )
 
   @Volatile private var captureStarted = false

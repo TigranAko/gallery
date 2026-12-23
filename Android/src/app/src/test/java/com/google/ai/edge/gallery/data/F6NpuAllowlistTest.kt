@@ -30,7 +30,8 @@ import org.junit.Test
  * Validates the Poco F6 (SM8635) NPU allowlist entry without needing an Android device.
  *
  * This catches the most common regression: the NPU model disappearing from the fork's allowlist,
- * the sm8635 mapping being dropped, or the ModelScope URL/size being changed by accident.
+ * the sm8635 mapping being dropped or accidentally pointing at the SM8550 precompiled model
+ * (which needs 8 MB VTCM and fails on SM8635), or the model URLs/sizes being changed by accident.
  */
 class F6NpuAllowlistTest {
 
@@ -58,14 +59,34 @@ class F6NpuAllowlistTest {
     assertEquals("qualcomm_hexagon_v73", npu.deviceRequirement)
 
     val bySoc = npu.socToModelFiles.orEmpty()
-    for (soc in listOf("sm8550", "sm8635")) {
-      val info = bySoc[soc]
-      assertNotNull("No model file mapping for $soc", info)
-      info!!
-      assertEquals("Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm", info.modelFile)
-      assertEquals(690_143_232L, info.sizeInBytes ?: -1L)
-      assertTrue("Unexpected URL for $soc: ${info.url}", info.url.orEmpty().startsWith("https://modelscope.cn/"))
-    }
+
+    // SM8550 keeps the precompiled Q4 model hosted on ModelScope (no HF token needed).
+    val sm8550 = bySoc["sm8550"]
+    assertNotNull("No model file mapping for sm8550", sm8550)
+    sm8550!!
+    assertEquals("Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm", sm8550.modelFile)
+    assertEquals(690_143_232L, sm8550.sizeInBytes ?: -1L)
+    assertTrue(
+      "Unexpected URL for sm8550: ${sm8550.url}",
+      sm8550.url.orEmpty().startsWith("https://modelscope.cn/"),
+    )
+
+    // SM8635 uses the SRQ INT16/INT8 model JIT-compiled on-device. The precompiled SM8550 QNN
+    // contexts request 8 MB VTCM and fail on Poco F6 (4 MB VTCM).
+    val sm8635 = bySoc["sm8635"]
+    assertNotNull("No model file mapping for sm8635", sm8635)
+    sm8635!!
+    assertEquals("Gemma3-1B-IT_q8_srq_sm8635.litertlm", sm8635.modelFile)
+    assertEquals(1_024_721_184L, sm8635.sizeInBytes ?: -1L)
+    assertEquals(
+      "https://github.com/TigranAko/gallery/releases/download/f6-npu-models-v1/" +
+        "Gemma3-1B-IT_q8_srq_sm8635.litertlm",
+      sm8635.url,
+    )
+    assertFalse(
+      "sm8635 must not download the incompatible SM8550 precompiled model",
+      sm8635.url.orEmpty().contains("sm8550", ignoreCase = true),
+    )
 
     val registry = DeviceRequirementRegistry.from(allowlist)
     assertTrue(

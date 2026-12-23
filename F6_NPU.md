@@ -9,20 +9,34 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
 ## What is changed
 
 - `model_allowlists/1_0_23.json`
-  - Adds the `Gemma3-1B-IT NPU` model (`Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm`, 690,143,232 bytes).
+  - Adds the `Gemma3-1B-IT NPU` model with per-SoC files:
+    - **SM8550**: precompiled `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` (690,143,232 bytes)
+      from a ModelScope mirror. This artifact embeds QNN contexts that need 8 MB VTCM and
+      **does not run on SM8635** (4 MB VTCM).
+    - **SM8635 (Poco F6)**: `Gemma3-1B-IT_q8_srq_sm8635.litertlm` (1,024,721,184 bytes,
+      SHA-256 `16430b9e535c072ded4010bc92506d0c75837d4ad0e4624ca743a656e493e682`) from the public
+      GitHub Release
+      [`f6-npu-models-v1`](https://github.com/TigranAko/gallery/releases/tag/f6-npu-models-v1).
+      It contains no embedded QNN contexts; compile it on the phone with **Settings → Compile model
+      for this NPU**. No Hugging Face token is needed.
   - Adds `sm8550`, `sm8550p` and `sm8635` to the `qualcomm_hexagon_v73` device-requirement group.
-  - Serves the model from a ModelScope mirror, so no Hugging Face token is needed.
 - `Android/src/gradle/libs.versions.toml`: `litertlm-android` **0.21.0**.
 - `Android/src/app/build.gradle.kts`: `jniLibs.useLegacyPackaging = true`, arm64-v8a only.
-- Native NPU stack (beta.4):
+- Native NPU stack (beta.5):
   - **LiteRT-LM** `0.21.0` JNI (`liblitertlm_jni.so`), `libLiteRt.so` from `litert-ynnpack` 2.5.0.
   - **LiteRT NPU runtime Qualcomm** `2.5.0`: `libLiteRtCompilerPlugin_Qualcomm.so` (contains
     SM8635) and `libLiteRtDispatch_Qualcomm.so`.
   - **QNN** `2.53.0`: `libQnnHtp.so`, `libQnnHtpPrepare.so` (needed for JIT compilation),
     `libQnnHtpV73Skel.so`, `libQnnHtpV73Stub.so`, `libQnnSystem.so`.
+  - **`libf6npu_patch.so`** (built from `Android/src/app/src/main/cpp/f6_npu_patch.c` with
+    `scripts/build_f6_npu_patch.sh`): loaded from `F6NpuPatch` before any NPU `Engine` is created
+    (compile, chat or benchmark). It flips the QNN 2.53 SM8635 `SocInfo` FP16 capability byte
+    (`+0x2d`, `0 → 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
+    rejects float/INT16 ops with `The SocModel doesn't support FP16` (`error=3110`), so the
+    compiler plugin falls back to CPU. The patch is a no-op on other SoCs.
   - CI pins the Maven AAR SHA-256 hashes and `scripts/verify_f6_apk.py` checks every library's
-    exact size/hash and the new `LiteRtDispatchQueryInterface` / `LiteRtCompilerPluginQueryInterface`
-    entry points.
+    exact size/hash (including `libf6npu_patch.so`) and the
+    `LiteRtDispatchQueryInterface` / `LiteRtCompilerPluginQueryInterface` entry points.
 - In-app diagnostics (`common/NpuDiagnostics.kt`):
   - Continuously captures this app's own logcat without `adb` or `READ_LOGS`.
   - **Settings → Save diagnostic logs** writes device info, native library hashes and the app
@@ -37,10 +51,10 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     start after compilation loads the cache instead of compiling again.
   - Shows elapsed time, live logcat progress and cache size; monitors free RAM/storage before
     starting; writes a full compile report to `Downloads` (reason `npu-compile` or
-    `npu-compile-failed`).
+    `npu-compile-failed`). The report includes the `libf6npu_patch.so` load status.
   - Close other heavy apps before compiling. A 1B SRQ JIT compile can use several GB of RAM and take
     minutes.
-- SRQ / Q8 model pipeline scripts moved into [`scripts/`](scripts/):
+- SRQ / Q8 model pipeline scripts live in [`scripts/`](scripts/):
   - `pack_f6_q8_model.py` — repack the public Q8 `.task` into `.litertlm`.
   - `prune_q8_sigs.py`, `q8_calibrate.py`, `calib_tokens.json` — signature pruning and
     calibration of the Q8 TFLite graph.
@@ -54,22 +68,28 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
 
 ## Compatibility note
 
-- **SM8635 is Hexagon V73.** Models compiled for SM8550/SM8650/SM8450 are not interchangeable, and
-  older precompiled SM8550 models only work within their original context limits (usually 1280
-  tokens).
+- **SM8635 is Hexagon V73**, but it has only **4 MB VTCM**. Precompiled SM8550 QNN contexts request
+  8 MB VTCM, so loading them fails with
+  `Request feature vtcm size with value 8388608 unsupported`, `Failed to create context from binary
+  with err 0x138d`, `Failed to create QNN context: 5005`. Do not use precompiled SM8550/SM8650/
+  SM8450 NPU artifacts on the Poco F6.
+- QNN 2.53 marks SM8635 as not supporting FP16 in `libQnnHtpPrepare.so`. The hardware supports
+  FP16; `libf6npu_patch.so` patches the runtime `SocInfo` table (`+0x2d = 1`) before compilation.
+  Forcing the SoC model or VTCM size is not required. Verified in Termux with
+  LiteRT-LM 0.21.0 + plugin 2.5.0 + dispatch 2.5.0 + QNN 2.53.0 on Gemma3-270M SRQ: with the patch
+  `prefill_128` (99 MB) and `decode` (275 MB) QNN contexts compile and execute on the NPU; without
+  it the offline validator rejects ops with `error=3110`. The old `litert-options-shim` is not
+  needed for dispatch 2.5.0.
 - For generic LiteRT-LM NPU execution, SRQ models keep the mask input and logits output FLOAT32;
   KV-cache signature I/O is INT16. Calibration uses mask values `0/-100`, not `-FLT_MAX`.
 - DUS (KV cache update) stays on CPU; 27 prefill + 26 decode = 53 QNN contexts.
 - Python LiteRT-LM 0.21.0 bindings set the dispatch library dir at the wrong struct offset
   (`0x138` instead of `0x150`), so NPU compiler plugin loading falls back to CPU unless patched.
-  The Android JNI 0.21.0 sets the field through C++ directly and does not need that patch. With the
-  Python patch, LiteRT-LM 0.21.0 + plugin 2.5.0 + QNN 2.53 compiled and ran the Gemma3-270M SRQ
-  model on QNN (verified on device in Termux, `270m_021_plugin250p.log`).
+  The Android JNI 0.21.0 sets the field through C++ directly and does not need that patch.
 - Do not run a heavy QNN JIT compile in Termux at the same time as `~/start_npu.sh` /
   `llama-server`. A full 1B compile can consume ~9 GB RAM/IOVA, causing Android LMK to kill apps
-  and `llama-server` to fail `HTP0 buffer mapping failed`. After the compile process stops,
-  `~/start_npu.sh` works again. The in-app compiler is safer for the phone because the system can
-  reclaim apps, but close background apps before compiling.
+  and `llama-server` to fail `HTP0 buffer mapping failed`. Stop `llama-server` before compiling in
+  the app, and restart it afterwards to verify the llama.cpp NPU path still works.
 - A 4B model (e.g. Qwen3.5-4B) still has no ready-made SM8635 NPU artifact and does not fit a
   12 GB phone as a JIT compile; use the existing llama.cpp HTP0 path for Qwen3.5-4B 16K.
 
@@ -89,23 +109,30 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 
 ## Test on the device
 
-1. Install the APK and open **Edge Gallery** (`com.google.aiedge.gallery`).
-2. Download/import a `.litertlm` model (e.g. Gemma3-1B-IT NPU or the SRQ 1B build).
-3. Open **Settings → Compile model for this NPU**, select the model and start compilation.
-   Watch progress/logcat; after success check `Downloads` for the compile report.
-4. In the model settings choose the **NPU** accelerator, start a chat and test short and long
+1. Install the beta.5 APK (versionCode 56) and open **Edge Gallery**.
+2. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
+3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist now points to
+   `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
+   `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` is incompatible and can be deleted.
+4. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start compilation.
+   Watch progress/logcat; after success check `Downloads` for the compile report
+   (`gallery-f6-diagnostics-*-npu-compile*.txt`).
+5. In the model settings choose the **NPU** accelerator, start a chat and test short and long
    prompts. If initialization fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
-5. Also verify the existing `~/start_npu.sh` llama-server still starts and responds after NPU use.
+6. Run the benchmark on NPU and check that `~/start_npu.sh` still starts and responds on
+   `/v1/models` after NPU use.
 
 ## Automated checks (no device required)
 
-- `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, selects the `sm8635` NPU
-  mapping and asserts that the `qualcomm_hexagon_v73` device-requirement set accepts SM8635.
+- `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, verifies the SM8550 mapping
+  still uses the ModelScope precompiled model, verifies SM8635 uses the GitHub Release SRQ model
+  with the exact size and not the incompatible SM8550 artifact, and asserts that
+  `qualcomm_hexagon_v73` accepts SM8635.
 - `scripts/verify_f6_apk.py` checks the release APK: exact sizes/SHA-256 of the plugin, dispatch,
-  QNN 2.53 V73/Prepare libraries and LiteRT-LM 0.21.0 JNI, `libLiteRt.so` presence, exported
-  compiler/dispatch interfaces, SM8635 support in the plugin, deflated native libs, and
-  arm64-v8a only.
+  QNN 2.53 V73/Prepare libraries, LiteRT-LM 0.21.0 JNI and `libf6npu_patch.so`, `libLiteRt.so`
+  presence, exported compiler/dispatch interfaces, SM8635 support in the plugin, deflated native
+  libs, and arm64-v8a only.
 - GitHub Actions verifies `extractNativeLibs="true"`, the application ID, and the signing
   certificate.
 - These checks validate packaging/configuration, but they cannot execute the Hexagon DSP. Real
@@ -119,12 +146,20 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 - Beta.3 added in-app logcat/report diagnostics and stable GitHub Actions signing
   (versionCode 54, APK 137,020,807 bytes,
   SHA-256 `e75c41e3...`).
-- Beta.4 (versionCode 55) updates to LiteRT-LM 0.21.0 + LiteRT NPU runtime 2.5.0 + QNN 2.53.0,
-  adds **Compile model for this NPU**, and moves the SRQ/Q8 scripts into the repository.
+- Beta.4 (versionCode 55) updated to LiteRT-LM 0.21.0 + LiteRT NPU runtime 2.5.0 + QNN 2.53.0,
+  added **Compile model for this NPU**, and moved the SRQ/Q8 scripts into the repository.
   GitHub Actions run `51259287592` (commit `bcd54157`) succeeded: `F6NpuAllowlistTest` passed,
   `scripts/verify_f6_apk.py` passed all checks, and the stable signing key was confirmed.
   APK: 176,414,348 bytes, SHA-256
-  `fe15918d22155b472f173a75453c547ede2f940b94ca319f15de20c9c4ceea65`
-  (artifact zip 111,545,469 bytes, SHA-256
-  `8d74ba63b3b2010adcb600e7ef4ece951168cf61aa635407c13bbe850aca5819`).
-- On-device NPU verification of the installed beta.4 APK (chat, compile, benchmark): **pending**.
+  `fe15918d22155b472f173a75453c547ede2f940b94ca319f15de20c9c4ceea65`.
+  On-device beta.4 diagnostics showed that both chat and compile failed on the official
+  precompiled `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` because its embedded QNN context requests
+  8 MB VTCM on the 4 MB VTCM SM8635 (`QnnDsp Request feature vtcm size with value 8388608
+  unsupported`, `Failed to create QNN context: 5005`). The beta.4 allowlist mapping SM8635 to that
+  SM8550 file was the root cause of that failure.
+- Beta.5 (versionCode 56):
+  - Adds `libf6npu_patch.so` / `F6NpuPatch` to enable the SM8635 FP16 capability in QNN 2.53 before
+    NPU compilation, chat or benchmark.
+  - Switches the SM8635 allowlist entry to the SRQ 1B model `Gemma3-1B-IT_q8_srq_sm8635.litertlm`
+    hosted on GitHub Release `f6-npu-models-v1`; SM8550 keeps the precompiled model.
+  - CI/APK results and on-device verification: **pending**.

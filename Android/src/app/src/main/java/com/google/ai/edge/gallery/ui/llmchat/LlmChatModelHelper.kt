@@ -19,6 +19,7 @@ package com.google.ai.edge.gallery.ui.llmchat
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.google.ai.edge.gallery.common.F6NpuPatch
 import com.google.ai.edge.gallery.common.NpuModelCompiler
 import com.google.ai.edge.gallery.common.cleanUpMediapipeTaskErrorMessage
 import com.google.ai.edge.gallery.common.metrics.InferenceStatus
@@ -151,6 +152,13 @@ object LlmChatModelHelper : LlmModelHelper {
     val modelPath = model.getPath(context = context)
     val isNpu =
       model.currentAccelerator == Accelerator.NPU || model.currentAccelerator == Accelerator.TPU
+    if (
+      isNpu ||
+        model.currentVisionAccelerator == Accelerator.NPU ||
+        model.currentVisionAccelerator == Accelerator.TPU
+    ) {
+      F6NpuPatch.ensureLoaded()
+    }
     val engineConfig =
       EngineConfig(
         modelPath = modelPath,
