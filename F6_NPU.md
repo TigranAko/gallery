@@ -162,4 +162,13 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
     NPU compilation, chat or benchmark.
   - Switches the SM8635 allowlist entry to the SRQ 1B model `Gemma3-1B-IT_q8_srq_sm8635.litertlm`
     hosted on GitHub Release `f6-npu-models-v1`; SM8550 keeps the precompiled model.
-  - CI/APK results and on-device verification: **pending**.
+  - GitHub Actions run `51376925850` (commit `924b0780`) succeeded: `F6NpuAllowlistTest`,
+    `scripts/verify_f6_apk.py` (including `libf6npu_patch.so` hash and SM8635 patch marker) and
+    stable signing checks passed.
+  - APK: 176,419,757 bytes, SHA-256
+    `0471cfcbca14b98a8af04d15f00c65a49e6ef64f9af9ca9ef0ab30952e2aca7d`.
+  - The 1,024,721,184-byte model is also copied to
+    `/storage/emulated/0/Download/Gemma3-1B-IT_q8_srq_sm8635.litertlm` (same SHA-256) so it can be
+    imported directly from local storage; the public release asset is assembled from parts by the
+    `Assemble F6 NPU model` workflow (`.github/workflows/assemble_f6_model.yaml`).
+  - On-device verification of NPU compile, NPU chat and benchmark: **pending**.
