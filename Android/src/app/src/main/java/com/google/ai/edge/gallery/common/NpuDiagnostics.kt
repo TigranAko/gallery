@@ -276,6 +276,37 @@ object NpuDiagnostics {
     }
   }
 
+  /** Byte offset of the end of the current session's logcat capture. */
+  fun logcatMark(context: Context): Long {
+    val file = File(logcatDir(context.applicationContext), LOGCAT_FILE)
+    return if (file.isFile) file.length() else 0L
+  }
+
+  /**
+   * Returns log lines appended since [mark] together with the new mark. If the capture rotated
+   * (the file became shorter than [mark]), reading restarts from the beginning of the new file.
+   */
+  fun logcatSince(context: Context, mark: Long, maxBytes: Int = 131_072): Pair<String, Long> {
+    val file = File(logcatDir(context.applicationContext), LOGCAT_FILE)
+    if (!file.isFile) return "" to 0L
+    val length = file.length()
+    if (length <= 0) return "" to 0L
+    val resetStart = if (length < mark) 0L else mark
+    val start = maxOf(resetStart, length - maxBytes)
+    val take = (length - start).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    if (take <= 0) return "" to length
+    return try {
+      val bytes = ByteArray(take)
+      RandomAccessFile(file, "r").use { raf ->
+        raf.seek(start)
+        raf.readFully(bytes)
+      }
+      String(bytes, Charsets.UTF_8) to length
+    } catch (t: Throwable) {
+      "" to mark
+    }
+  }
+
   private fun readLogcatTail(context: Context): String {
     val dir = logcatDir(context)
     val files = ArrayList<File>()

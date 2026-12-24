@@ -38,6 +38,12 @@ pluginManagement {
 dependencyResolutionManagement {
   repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
   repositories {
+    // CI supplies a locally patched litertlm-android AAR (see
+    // scripts/patch_f6_litertlm_jni.py). It must win over the unpatched copy from Google Maven.
+    val f6LocalMaven = System.getenv("F6_LOCAL_MAVEN")
+    if (!f6LocalMaven.isNullOrBlank()) {
+      maven { url = uri(f6LocalMaven) }
+    }
     //        mavenLocal()
     google()
     mavenCentral()

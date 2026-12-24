@@ -7,6 +7,8 @@ on:
     paths:
       - "Android/**"
       - "model_allowlists/**"
+      - "scripts/patch_f6_litertlm_jni.py"
+      - "scripts/verify_f6_apk.py"
       - ".github/workflows/build_android.yaml"
 
 jobs:
@@ -69,9 +71,22 @@ jobs:
             'jni/arm64-v8a/libQnnHtpV73Stub.so' \
             'jni/arm64-v8a/libQnnSystem.so' \
             -d app/src/main/jniLibs/arm64-v8a/
-          # liblitertlm_jni.so (LiteRT-LM 0.21.0), libLiteRt.so and the GPU
-          # accelerator are supplied by the litertlm-android 0.21.0 AAR.
+          # liblitertlm_jni.so (LiteRT-LM 0.21.0) is patched below; libLiteRt.so and
+          # the GPU accelerator are supplied transitively by the litertlm AAR.
           ls -l app/src/main/jniLibs/arm64-v8a/
+      - name: Patch LiteRT-LM JNI for the Qualcomm NPU compiler plugin
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o /tmp/f6-npu/litertlm-android-0.21.0.aar \
+            https://dl.google.com/dl/android/maven2/com/google/ai/edge/litertlm/litertlm-android/0.21.0/litertlm-android-0.21.0.aar
+          echo "d1a875b6087d9eacbc9bc08a8e516f3a4165184ab65b0a31cb4dfc22f086650b  /tmp/f6-npu/litertlm-android-0.21.0.aar" | sha256sum -c -
+          curl -L --fail --retry 3 -o /tmp/f6-npu/litertlm-android-0.21.0.pom \
+            https://dl.google.com/dl/android/maven2/com/google/ai/edge/litertlm/litertlm-android/0.21.0/litertlm-android-0.21.0.pom
+          python3 ../../scripts/patch_f6_litertlm_jni.py \
+            /tmp/f6-npu/litertlm-android-0.21.0.aar \
+            /tmp/f6-npu/litertlm-android-0.21.0.pom \
+            /tmp/f6-maven
+          echo "F6_LOCAL_MAVEN=/tmp/f6-maven" >> "$GITHUB_ENV"
       - name: Build
         run: ./gradlew assembleRelease --stacktrace
       - name: Run F6 NPU allowlist unit test

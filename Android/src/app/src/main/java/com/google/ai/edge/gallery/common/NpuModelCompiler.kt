@@ -54,6 +54,11 @@ object NpuModelCompiler {
   private const val PROGRESS_INTERVAL_MS = 1500L
   private const val MIN_FREE_DISK_BYTES = 1L shl 30
   private const val MIN_FREE_RAM_BYTES = 512L shl 20
+  private const val MAX_EVIDENCE_LINES = 160
+  private val PLUGIN_APPLIED_COUNT =
+    Regex("(\\d+) compiler plugins were applied successfully")
+  private val LOGCAT_PREFIX =
+    Regex("^\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+\\d+\\s+\\d+\\s+[VDIWEF]\\s+[^:]+:\\s*")
 
   /** A downloaded or imported model that can be compiled for the NPU. */
   data class CompileTarget(
@@ -108,6 +113,8 @@ object NpuModelCompiler {
       var elapsedMs = 0L
       var cacheBytes = 0L
       val startMs = System.currentTimeMillis()
+      val signals = CompileLogSignals()
+      var logMark = NpuDiagnostics.logcatMark(appContext)
       try {
         val cache = cacheDir(appContext)
         val beforeFiles = cacheFiles(cache)
@@ -125,6 +132,9 @@ object NpuModelCompiler {
             }
             while (!work.isCompleted) {
               delay(PROGRESS_INTERVAL_MS)
+              val (chunk, newMark) = NpuDiagnostics.logcatSince(appContext, logMark)
+              if (chunk.isNotEmpty()) signals.scan(chunk)
+              logMark = newMark
               val elapsed = System.currentTimeMillis() - startMs
               _state.value =
                 CompileState.Running(
@@ -136,19 +146,27 @@ object NpuModelCompiler {
             }
             work.await()
           }
-        success = outcome.success
-        message = outcome.message
+        // Give the asynchronous logcat capture a moment to flush the last native lines.
+        delay(300)
+        val (finalChunk, finalMark) = NpuDiagnostics.logcatSince(appContext, logMark)
+        if (finalChunk.isNotEmpty()) signals.scan(finalChunk)
+        logMark = finalMark
+        val refined = refineOutcome(outcome, signals, cache, beforeFiles)
+        Log.i(TAG, "NPU compile signals: ${signals.compact()}")
+        success = refined.success
+        message = refined.message
         elapsedMs = System.currentTimeMillis() - startMs
         cacheBytes = cacheFiles(cache).sumOf { it.length() }
         val extra =
           buildReportExtra(
             context = appContext,
             target = target,
-            outcome = outcome,
+            outcome = refined,
             elapsedMs = elapsedMs,
             cache = cache,
             cacheBytes = cacheBytes,
             freeDiskBytes = cache.usableSpace,
+            signals = signals,
           )
         reportName =
           NpuDiagnostics.save(
@@ -173,6 +191,7 @@ object NpuModelCompiler {
                   appendLine("model=${target.displayName} path=${target.path}")
                   appendLine("elapsed_ms=$elapsedMs")
                   appendLine("error=$t")
+                  appendLine(signals.summary())
                 },
             )
         } catch (_: Throwable) {}
@@ -193,6 +212,202 @@ object NpuModelCompiler {
   }
 
   private data class CompileOutcome(val success: Boolean, val message: String, val detail: String = "")
+
+  /**
+   * Monotonic evidence extracted from the app's own logcat while the NPU engine initializes.
+   * LiteRT's "engine initialized" return value alone is not proof of NPU usage: when the compiler
+   * plugin directory is missing, LiteRT logs "No compiler library dir set" and silently runs the
+   * model on the CPU.
+   */
+  private class CompileLogSignals {
+    var noCompilerDir = false
+      private set
+    var pluginAttempted = false
+      private set
+    var pluginLoaded = false
+      private set
+    var pluginsApplied = 0
+      private set
+    var qnnContexts = 0
+      private set
+    var serializedContextBins = 0
+      private set
+    var jitReserialized = false
+      private set
+    var cachedModelHit = false
+      private set
+    var prefillDetected = false
+      private set
+    var npuAcceleratorMissing = 0
+      private set
+    private val evidence = ArrayList<String>()
+    private val seenEvidence = HashSet<String>()
+
+    fun scan(log: String) {
+      for (raw in log.lineSequence()) {
+        val line = normalize(raw)
+        if (line.isEmpty()) continue
+        val lower = line.lowercase()
+        if (lower.contains("no compiler library dir set")) {
+          noCompilerDir = true
+          addEvidence(line)
+        }
+        if (lower.contains("attempting to load plugin at")) {
+          pluginAttempted = true
+          addEvidence(line)
+        }
+        if (lower.contains("loaded plugin at")) {
+          pluginLoaded = true
+          addEvidence(line)
+        }
+        if (lower.contains("compiler plugins were applied successfully")) {
+          val count =
+            PLUGIN_APPLIED_COUNT.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+          if (count > pluginsApplied) pluginsApplied = count
+          addEvidence(line)
+        }
+        if (line.contains("Creating new QNN context")) {
+          qnnContexts += 1
+          addEvidence(line)
+        }
+        if (line.contains("Serialized a context bin")) {
+          serializedContextBins += 1
+          addEvidence(line)
+        }
+        if (line.contains("JIT compilation changed model")) {
+          jitReserialized = true
+          addEvidence(line)
+        }
+        if (line.contains("Flatbuffer model initialized from cached model")) {
+          cachedModelHit = true
+          addEvidence(line)
+        }
+        if (line.contains("Detected NPU prefill size")) {
+          prefillDetected = true
+          addEvidence(line)
+        }
+        if (line.contains("NPU accelerator could not be loaded")) {
+          npuAcceleratorMissing += 1
+          addEvidence(line)
+        }
+        if (
+          lower.contains("qnn op validation failed") ||
+            lower.contains("is not supported in qualcomm compiler") ||
+            lower.contains("plugin errs:")
+        ) {
+          addEvidence(line)
+        }
+      }
+    }
+
+    fun compact(): String =
+      "noCompilerDir=$noCompilerDir pluginAttempted=$pluginAttempted " +
+        "pluginLoaded=$pluginLoaded pluginsApplied=$pluginsApplied " +
+        "qnnContexts=$qnnContexts contextBins=$serializedContextBins " +
+        "jitReserialized=$jitReserialized cachedModelHit=$cachedModelHit " +
+        "prefillDetected=$prefillDetected npuEnvMisses=$npuAcceleratorMissing"
+
+    fun summary(): String =
+      buildString {
+        appendLine("== NPU log signals ==")
+        appendLine("no_compiler_library_dir_set=$noCompilerDir")
+        appendLine("plugin_load_attempted=$pluginAttempted plugin_loaded=$pluginLoaded")
+        appendLine("compiler_plugins_applied=$pluginsApplied")
+        appendLine(
+          "qnn_contexts_created=$qnnContexts serialized_context_bins=$serializedContextBins"
+        )
+        appendLine(
+          "jit_model_reserialized=$jitReserialized cached_model_hit=$cachedModelHit"
+        )
+        appendLine(
+          "npu_prefill_detected=$prefillDetected npu_accelerator_missing_events=$npuAcceleratorMissing"
+        )
+        appendLine("evidence_lines=${evidence.size}")
+        for (line in evidence) {
+          appendLine("log=$line")
+        }
+      }
+
+    private fun normalize(raw: String): String {
+      val trimmed = raw.trim()
+      if (trimmed.isEmpty()) return ""
+      return LOGCAT_PREFIX.replaceFirst(trimmed, "")
+    }
+
+    private fun addEvidence(line: String) {
+      if (evidence.size >= MAX_EVIDENCE_LINES) return
+      val clipped = if (line.length > 260) line.take(259) + "…" else line
+      if (seenEvidence.add(clipped)) evidence.add(clipped)
+    }
+  }
+
+  private fun refineOutcome(
+    outcome: CompileOutcome,
+    signals: CompileLogSignals,
+    cache: File,
+    beforeFiles: List<File>,
+  ): CompileOutcome {
+    if (!outcome.success) return outcome
+    val afterFiles = cacheFiles(cache)
+    val newFiles =
+      afterFiles.filter { f -> beforeFiles.none { it.absolutePath == f.absolutePath } }
+    val newCacheBytes = newFiles.sumOf { it.length() }
+    val jitRan =
+      signals.pluginsApplied > 0 ||
+        signals.serializedContextBins > 0 ||
+        signals.jitReserialized ||
+        signals.qnnContexts > 0
+    val qnnLoaded = signals.qnnContexts > 0
+    if (
+      signals.noCompilerDir &&
+        signals.pluginsApplied == 0 &&
+        !qnnLoaded &&
+        !signals.cachedModelHit
+    ) {
+      return CompileOutcome(
+        false,
+        "NPU compiler plugin was not invoked: LiteRT reported 'No compiler library dir set', " +
+          "so the model was not JIT-compiled for the NPU and would run on the CPU.",
+      )
+    }
+    if (
+      signals.pluginAttempted &&
+        signals.pluginsApplied == 0 &&
+        !qnnLoaded &&
+        !signals.cachedModelHit
+    ) {
+      return CompileOutcome(
+        false,
+        "NPU compiler plugin loaded but applied 0 plugins, so the model would run on the CPU.",
+      )
+    }
+    val message =
+      when {
+        signals.cachedModelHit && newFiles.isEmpty() ->
+          "NPU cache hit: LiteRT loaded the compiled model without recompiling."
+        signals.cachedModelHit ->
+          "NPU cache loaded; ${newFiles.size} new cache file(s), ${mb(newCacheBytes)} MB."
+        signals.pluginsApplied > 0 && qnnLoaded ->
+          "NPU JIT compilation finished: ${signals.pluginsApplied} compiler plugin(s), " +
+            "${signals.qnnContexts} QNN context(s), ${signals.serializedContextBins} context " +
+            "binary(ies). Cache: ${afterFiles.size} file(s), " +
+            "${mb(afterFiles.sumOf { it.length() })} MB " +
+            "(${newFiles.size} new, ${mb(newCacheBytes)} MB)."
+        signals.pluginsApplied > 0 ->
+          "NPU JIT compilation ran (${signals.pluginsApplied} compiler plugin(s), " +
+            "${signals.serializedContextBins} context binary(ies)), but LiteRT did not create " +
+            "QNN contexts or cache files."
+        jitRan ->
+          "NPU engine initialized with ${signals.qnnContexts} QNN context(s) " +
+            "(${signals.serializedContextBins} serialized, ${newFiles.size} new cache file(s))."
+        newFiles.isNotEmpty() ->
+          "NPU engine initialized and wrote ${newFiles.size} cache file(s), ${mb(newCacheBytes)} MB."
+        else ->
+          "NPU engine initialized, but neither NPU compilation signals nor cache files were " +
+            "observed. Check the diagnostics report."
+      }
+    return CompileOutcome(true, message, outcome.detail)
+  }
 
   @OptIn(ExperimentalApi::class)
   private fun compileBlocking(
@@ -308,6 +523,7 @@ object NpuModelCompiler {
     cache: File,
     cacheBytes: Long,
     freeDiskBytes: Long,
+    signals: CompileLogSignals,
   ): String =
     buildString {
       appendLine("== NPU compile ==")
@@ -327,8 +543,9 @@ object NpuModelCompiler {
       appendLine("success=${outcome.success}")
       appendLine("message=${outcome.message}")
       if (outcome.detail.isNotBlank()) {
-        appendLine(outcome.detail)
+        appendLine(outcome.detail.trimEnd())
       }
+      append(signals.summary())
     }
 
   private fun lastCompileLog(context: Context): String {
@@ -347,6 +564,9 @@ object NpuModelCompiler {
         "Prepare",
         "compiler plugin",
         "context binary",
+        "context bin",
+        "compiler library dir",
+        "JIT compilation changed",
       )
     val lines =
       tail.lineSequence()

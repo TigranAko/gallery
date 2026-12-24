@@ -17,10 +17,16 @@ import hashlib
 import sys
 import zipfile
 
-# path -> (size, sha256) for the F6 beta.5 native stack:
+# liblitertlm_jni.so is patched by scripts/patch_f6_litertlm_jni.py: the
+# conditional branch at 0x5eb414 (HasNvidiaDispatchLibrary) is NOPed so the
+# Qualcomm compiler plugin directory is always populated from nativeLibraryDir.
+LITERTLM_JNI_PATCH_OFFSET = 0x5EB414
+LITERTLM_JNI_NOP = bytes.fromhex("1f2003d5")
+
+# path -> (size, sha256) for the F6 native stack:
 #   litert-npu-runtime-qualcomm 2.5.0 (Maven, pinned in the workflow)
 #   qnn-runtime 2.53.0 (Maven Central, pinned in the workflow)
-#   litertlm-android 0.21.0 (Gradle AAR)
+#   litertlm-android 0.21.0 (Gradle AAR, patched by the workflow)
 #   libf6npu_patch.so (built from Android/src/app/src/main/cpp/f6_npu_patch.c)
 EXPECTED_LIBS = {
     "lib/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so": (
@@ -53,7 +59,7 @@ EXPECTED_LIBS = {
     ),
     "lib/arm64-v8a/liblitertlm_jni.so": (
         10_005_600,
-        "4180e9a025a2e527d0fa4e3f81a43127e6b3645e4e3f2bd591e0c2efc368d189",
+        "2ea5629b44237769c11d23e4db0b03418aab0ee2ed42d1f9b91a64e953d9c82a",
     ),
     "lib/arm64-v8a/libf6npu_patch.so": (
         10_624,
@@ -138,7 +144,17 @@ def main() -> None:
         jni = apk.read("lib/arm64-v8a/liblitertlm_jni.so")
         if b"Setting compiler plugin library path" not in jni:
             fail("liblitertlm_jni.so is not the LiteRT-LM 0.21.0 build")
-        print("  ok JNI supports compiler plugin loading")
+        patch_insn = jni[
+            LITERTLM_JNI_PATCH_OFFSET : LITERTLM_JNI_PATCH_OFFSET
+            + len(LITERTLM_JNI_NOP)
+        ]
+        if patch_insn != LITERTLM_JNI_NOP:
+            fail(
+                "liblitertlm_jni.so is not patched for the Qualcomm compiler "
+                f"plugin at 0x{LITERTLM_JNI_PATCH_OFFSET:x}: "
+                f"found {patch_insn.hex()}, expected NOP {LITERTLM_JNI_NOP.hex()}"
+            )
+        print("  ok JNI supports compiler plugin loading and carries the F6 NOP patch")
 
         patch = apk.read("lib/arm64-v8a/libf6npu_patch.so")
         if b"libf6npu_patch.so" not in patch or b"SM8635" not in patch:

@@ -36,7 +36,7 @@ android {
     applicationId = "com.google.aiedge.gallery"
     minSdk = 31
     targetSdk = 37
-    versionCode = 56
+    versionCode = 57
     versionName = "1.0.23"
 
     // The Qualcomm V73 runtime and the Poco F6 target are arm64-only. Keeping other ABIs would
