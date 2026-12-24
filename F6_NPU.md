@@ -22,8 +22,15 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   - Adds `sm8550`, `sm8550p` and `sm8635` to the `qualcomm_hexagon_v73` device-requirement group.
 - `Android/src/gradle/libs.versions.toml`: `litertlm-android` **0.21.0**.
 - `Android/src/app/build.gradle.kts`: `jniLibs.useLegacyPackaging = true`, arm64-v8a only.
-- Native NPU stack (beta.5):
+- Native NPU stack (beta.6):
   - **LiteRT-LM** `0.21.0` JNI (`liblitertlm_jni.so`), `libLiteRt.so` from `litert-ynnpack` 2.5.0.
+    The JNI is patched by `scripts/patch_f6_litertlm_jni.py`: the conditional branch at
+    `0x5eb414` (`HasNvidiaDispatchLibrary`) is replaced with `NOP`, so the existing fallback
+    always passes `nativeLibraryDir` as the compiler-plugin directory. Without this patch
+    `nativeCreateEngine` calls only `SetLitertDispatchLibDir(...)`, never
+    `SetLitertCompilerLibDir(...)`, and LiteRT logs `No compiler library dir set` and silently
+    runs the model on the CPU. CI verifies the source AAR SHA-256, the exact instruction before
+    patching, the patched JNI SHA-256 and the NOP in the final APK.
   - **LiteRT NPU runtime Qualcomm** `2.5.0`: `libLiteRtCompilerPlugin_Qualcomm.so` (contains
     SM8635) and `libLiteRtDispatch_Qualcomm.so`.
   - **QNN** `2.53.0`: `libQnnHtp.so`, `libQnnHtpPrepare.so` (needed for JIT compilation),
@@ -33,9 +40,10 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     (compile, chat or benchmark). It flips the QNN 2.53 SM8635 `SocInfo` FP16 capability byte
     (`+0x2d`, `0 → 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
     rejects float/INT16 ops with `The SocModel doesn't support FP16` (`error=3110`), so the
-    compiler plugin falls back to CPU. The patch is a no-op on other SoCs.
+    compiler plugin falls back to CPU. The patch is a no-op on other SoCs and is version-specific:
+    QNN must stay pinned to `2.53.0` until the offset and hashes are revalidated.
   - CI pins the Maven AAR SHA-256 hashes and `scripts/verify_f6_apk.py` checks every library's
-    exact size/hash (including `libf6npu_patch.so`) and the
+    exact size/hash (including the patched `liblitertlm_jni.so` and `libf6npu_patch.so`) and the
     `LiteRtDispatchQueryInterface` / `LiteRtCompilerPluginQueryInterface` entry points.
 - In-app diagnostics (`common/NpuDiagnostics.kt`):
   - Continuously captures this app's own logcat without `adb` or `READ_LOGS`.
@@ -51,7 +59,12 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     start after compilation loads the cache instead of compiling again.
   - Shows elapsed time, live logcat progress and cache size; monitors free RAM/storage before
     starting; writes a full compile report to `Downloads` (reason `npu-compile` or
-    `npu-compile-failed`). The report includes the `libf6npu_patch.so` load status.
+    `npu-compile-failed`). The report includes the `libf6npu_patch.so` load status and parsed
+    NPU log signals: `compiler_plugins_applied`, QNN contexts, serialized context binaries,
+    cache hit, and `no_compiler_library_dir_set`.
+  - `engine.initialize()` returning is not treated as success on its own: if logcat contains
+    `No compiler library dir set` or the compiler plugin applied 0 plugins without QNN contexts
+    or a cache hit, the compile is reported as failed because the model would run on the CPU.
   - Close other heavy apps before compiling. A 1B SRQ JIT compile can use several GB of RAM and take
     minutes.
 - SRQ / Q8 model pipeline scripts live in [`scripts/`](scripts/):
@@ -85,7 +98,11 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
 - DUS (KV cache update) stays on CPU; 27 prefill + 26 decode = 53 QNN contexts.
 - Python LiteRT-LM 0.21.0 bindings set the dispatch library dir at the wrong struct offset
   (`0x138` instead of `0x150`), so NPU compiler plugin loading falls back to CPU unless patched.
-  The Android JNI 0.21.0 sets the field through C++ directly and does not need that patch.
+  The Android JNI 0.21.0 has a different bug: `nativeCreateEngine` sets only the dispatch library
+  dir and never the compiler library dir. Beta.6 patches `liblitertlm_jni.so` to enable the
+  existing fallback that reuses `nativeLibraryDir` as the compiler-plugin directory. Verified in
+  Termux with the patched 0.20.1 stand: the compiler plugin loads, applies to the model and
+  creates QNN contexts; the same log signals are now checked in-app.
 - Do not run a heavy QNN JIT compile in Termux at the same time as `~/start_npu.sh` /
   `llama-server`. A full 1B compile can consume ~9 GB RAM/IOVA, causing Android LMK to kill apps
   and `llama-server` to fail `HTP0 buffer mapping failed`. Stop `llama-server` before compiling in
@@ -109,7 +126,7 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 
 ## Test on the device
 
-1. Install the beta.5 APK (versionCode 56) and open **Edge Gallery**.
+1. Install the beta.6 APK (versionCode 57) and open **Edge Gallery**.
 2. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
 3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist now points to
    `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
@@ -171,4 +188,21 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
     `/storage/emulated/0/Download/Gemma3-1B-IT_q8_srq_sm8635.litertlm` (same SHA-256) so it can be
     imported directly from local storage; the public release asset is assembled from parts by the
     `Assemble F6 NPU model` workflow (`.github/workflows/assemble_f6_model.yaml`).
+  - On-device verification of NPU compile, NPU chat and benchmark: **pending**.
+- Beta.6 (versionCode 57):
+  - Fixes the root cause of silent CPU fallback: LiteRT-LM 0.21.0 JNI never set the compiler
+    plugin directory. `scripts/patch_f6_litertlm_jni.py` NOPs the `HasNvidiaDispatchLibrary`
+    branch at `0x5eb414` in `liblitertlm_jni.so` so the fallback always passes
+    `nativeLibraryDir` as the compiler-plugin directory. CI installs the patched AAR into a local
+    Maven repository and verifies the patched JNI SHA-256 and NOP instruction in the APK.
+  - `NpuModelCompiler` now parses the app's own logcat during compilation and reports
+    `compiler_plugins_applied`, QNN contexts, serialized context binaries, cache hit and
+    `no_compiler_library_dir_set`. A run that logs `No compiler library dir set` or applies 0
+    plugins without QNN contexts/cache hit is reported as failed instead of a false success.
+  - GitHub Actions run `51520213990` (commit `c47402e9`) succeeded: `F6NpuAllowlistTest`,
+    `scripts/verify_f6_apk.py` (including patched JNI hash/NOP and `libf6npu_patch.so`) and stable
+    signing checks passed.
+  - APK: 176,430,493 bytes, SHA-256
+    `9469e791b2f9349807b0d9c7f79298dec9f7c122edcf0f97c74f4c2119301469`, copied to
+    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.6.apk`.
   - On-device verification of NPU compile, NPU chat and benchmark: **pending**.

@@ -3,9 +3,11 @@
 > **Unofficial experimental fork.** Not affiliated with or endorsed by Google or Qualcomm.
 > The upstream project is [google-ai-edge/gallery](https://github.com/google-ai-edge/gallery).
 >
-> **Status: unverified beta.** The APK has passed automated packaging and allowlist checks, but
-> the Hexagon NPU path has **not yet been tested on a physical Poco F6**. Treat it as an
-> experiment, not a stable release.
+> **Status: beta.** Automated packaging/allowlist checks pass, and on-device diagnostics from
+> beta.5 confirmed that the SM8635 FP16 patch and QNN runtime load. The beta.6 build fixes the
+> missing LiteRT-LM compiler-plugin directory so on-device NPU JIT compilation actually runs.
+> On-device verification of NPU compile, NPU chat and benchmark is still required before a stable
+> release. Treat this branch as an experiment.
 
 [![Build Android APK](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml/badge.svg?branch=f6-npu)](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -18,72 +20,104 @@ Poco F6). This branch adds it experimentally:
 | Component | Version / source |
 | --- | --- |
 | Upstream base | Gallery tag `1.0.23` |
-| LiteRT-LM | `0.18.1`, official 1.0.23 `sm8550` build |
-| LiteRT Qualcomm dispatch | official 1.0.23 `sm8550` build (`LiteRtDispatchGetApi`) |
-| Qualcomm QNN | `2.51.1`, Hexagon V73 libraries from the same official APK |
-| Model | `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm`, 690,143,232 bytes |
-| Model mirror | [ModelScope](https://modelscope.cn/models/litert-community/Gemma3-1B-IT) |
+| LiteRT-LM | `0.21.0` Android JNI, patched by `scripts/patch_f6_litertlm_jni.py` |
+| LiteRT NPU runtime | `2.5.0` Qualcomm compiler plugin + dispatch |
+| Qualcomm QNN | `2.53.0`, Hexagon V73 libraries including `libQnnHtpPrepare.so` |
+| SM8635 helper | `libf6npu_patch.so` (QNN 2.53 SM8635 FP16 capability patch) |
+| Model | `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, 1,024,721,184 bytes |
+| Model source | GitHub Release [`f6-npu-models-v1`](https://github.com/TigranAko/gallery/releases/tag/f6-npu-models-v1) |
 | Allowlist | `sm8635` added to the `qualcomm_hexagon_v73` device-requirement group |
 
-The model file was verified locally: size 690,143,232 bytes, `LITERTLM` magic, SHA-256
-`29426fd343eaeac9d54d67ca2bf72fce8c1f0cce947757e5e9c8009bcf5e72af`.
+The SM8635 model has no embedded QNN contexts; it is JIT-compiled on the phone with
+**Settings → Compile model for this NPU**. The model is distributed without a Hugging Face token.
+Its SHA-256 is
+`16430b9e535c072ded4010bc92506d0c75837d4ad0e4624ca743a656e493e682`.
+
+### Why beta.6 patches LiteRT-LM
+
+LiteRT-LM `0.21.0`'s Android JNI passes `nativeLibraryDir` to `SetLitertDispatchLibDir(...)` but
+never calls `SetLitertCompilerLibDir(...)`. Without a compiler-plugin directory LiteRT logs
+`No compiler library dir set` and silently runs the model on the CPU. The CI workflow downloads
+the official `litertlm-android-0.21.0.aar`, verifies its SHA-256, NOPs the single conditional
+branch at `0x5eb414` in `liblitertlm_jni.so` so the existing fallback reuses the dispatch
+directory as the compiler-plugin directory, and installs the patched AAR into a local Maven
+repository. `scripts/verify_f6_apk.py` checks the patched JNI hash and the NOP instruction in the
+final APK.
 
 ## Install the beta
 
-1. Download `Gallery-F6-NPU-1.0.23-arm64-beta.apk` from [Releases](../../releases).
-   If no release is published yet, use the `gallery-f6-npu` artifact of the latest successful
-   [Build Android APK](../../actions/workflows/build_android.yaml) run.
+1. Download the latest beta APK from [Releases](../../releases) or from the `gallery-f6-npu`
+   artifact of the latest successful
+   [Build Android APK](https://github.com/TigranAko/gallery/blob/f6-npu/.github/workflows/build_android.yaml)
+   run on branch `f6-npu`.
 2. Allow installation from your browser or file manager.
-3. Open the new **AI Edge Gallery** (package `com.google.aiedge.gallery`). It installs next to the
+3. Open the new **Edge Gallery** (package `com.google.aiedge.gallery`). It installs next to the
    official app (`com.google.ai.edge.gallery`).
 
-The APK is signed with the Android debug key. Only `arm64-v8a` is packaged.
+Only `arm64-v8a` is packaged. Release builds are signed with the stable GitHub Actions signing key
+(`F6_KEYSTORE_BASE64` secret); if that secret is unavailable, CI falls back to a debug signature
+and warns in the log.
 
 ## Test it
 
-1. Open **Gemma3-1B-IT NPU** and download the ~690 MB model.
-2. Ask a short question.
-3. Ask a longer prompt (200–300+ tokens) to exercise multi-chunk prefill.
-4. If it fails, capture `logcat` and check for:
-   - `libQnnHtpV73Skel.so` being loaded;
-   - `qnn_partition` initialization;
-   - `Failed to create QNN context: 5005`;
-   - `Some ops are not accelerated`;
-   - `avc: denied ... vendor_sysfs_soc`.
+1. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
+2. Open **Gemma3-1B-IT NPU** and download/import `Gemma3-1B-IT_q8_srq_sm8635.litertlm`
+   (~977 MiB). The allowlist points SM8635 at the GitHub Release asset; no Hugging Face token is
+   needed.
+3. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start
+   compilation. The report in `Downloads/gallery-f6-diagnostics-*-npu-compile*.txt` must show
+   `compiler_plugins_applied=1`, QNN contexts and cache files; `No compiler library dir set` is
+   treated as a failure.
+4. In the model settings choose the **NPU** accelerator, start a chat and test short and long
+   prompts. If initialization fails, use **Settings → Save diagnostic logs** and inspect
+   `Downloads/gallery-f6-diagnostics-*.txt`.
+5. Run the benchmark on NPU and verify that `~/start_npu.sh` still starts and responds on
+   `/v1/models` after NPU use.
 
-### Known risks
+### Known risks and limitations
 
-- On-device NPU verification is still pending.
-- Each CI run uses a fresh Android debug signing key, so installing a newer beta may require
-  uninstalling the previous one.
-- Qualcomm SELinux policy may deny access to `vendor_sysfs_soc:sku` on some firmware.
-- Newer Gallery versions (`1.0.24+`) use a newer `litertlm`; this branch intentionally stays on
-  the `1.0.23` combination that matches the QNN 2.51.1 / dispatch 2.3.0 pair.
-- If QNN context creation fails with `5005`, try QNN 2.50.0. If dispatch versioning fails, try the
-  dispatch library from the official `sm8550` APK.
+- On-device verification of beta.6 NPU compile/chat/benchmark is still pending.
+- `libf6npu_patch.so` flips the SM8635 FP16 capability byte at `+0x2d` in the pinned QNN `2.53.0`
+  `libQnnHtpPrepare.so`. It is version-specific: do not update QNN without revalidating the offset
+  and library hash. The APK verifier pins the exact QNN library hashes.
+- QNN `2.53.0` marks SM8635 as non-FP16 in its `SocInfo` table; without the patch the offline
+  validator rejects float/INT16 ops with `error=3110` and the compiler plugin falls back to CPU.
+- Some firmware/SELinux policies may deny access to vendor DSP/sysfs paths. The app records
+  `avc: denied` lines in its diagnostics; if the NPU runtime cannot load on such firmware, use
+  the CPU backend or the existing llama.cpp HTP0 path.
+- A 4B model (e.g. Qwen3.5-4B) does not fit a 12 GB phone as an on-device JIT compile; use the
+  existing llama.cpp HTP0 path for Qwen3.5-4B 16K.
+- Do not run a heavy QNN JIT compile in Termux at the same time as `~/start_npu.sh` /
+  `llama-server`. A full 1B compile can consume several GB of RAM/IOVA and trigger LMK.
 - The model and QNN runtime remain subject to their own licenses/terms.
 
 ## Automated checks
 
 CI runs without a device and verifies:
 
-- `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, selects the `sm8635` NPU
+- `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, checks the SM8635 SRQ model
   mapping and checks that `qualcomm_hexagon_v73` accepts SM8635/SM8550 and rejects unrelated SoCs.
-- `scripts/verify_f6_apk.py` checks the release APK for the QNN V73 libraries, the dispatch
-  library, `LiteRtDispatchGetApi`, compressed native libraries and `arm64-v8a`-only packaging.
+- `scripts/verify_f6_apk.py` checks exact sizes/SHA-256 of the QNN V73/Prepare libraries, the
+  compiler plugin, dispatch library, patched LiteRT-LM JNI, `libf6npu_patch.so`, exported
+  interfaces, SM8635 support in the plugin, compressed native libraries and `arm64-v8a`-only
+  packaging.
 - The workflow also checks `extractNativeLibs="true"`, the application ID and the APK signature.
 
-These checks catch allowlist and packaging regressions; they cannot execute the Hexagon DSP.
+These checks catch allowlist, patching and packaging regressions; they cannot execute the Hexagon
+DSP. Real on-device verification is still required.
 
 ## Build
+
+The workflow is public at
+[`.github/workflows/build_android.yaml`](https://github.com/TigranAko/gallery/blob/f6-npu/.github/workflows/build_android.yaml)
+on branch `f6-npu`:
 
 ```bash
 gh workflow run build_android.yaml --ref f6-npu -R TigranAko/gallery
 gh run download <run-id> -R TigranAko/gallery -n gallery-f6-npu
 ```
 
-See [F6_NPU.md](F6_NPU.md) for implementation details and
-[the beta release notes](docs/release-notes/v1.0.23-f6-npu-beta.2.md).
+See [F6_NPU.md](F6_NPU.md) for implementation details and the latest on-device results.
 
 ## Upstream and license
 
