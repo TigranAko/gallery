@@ -57,9 +57,20 @@ jobs:
           echo "f7901259ad8889111fbeb62dc3ed5157345139eef66221f89afb2607ef7acdc2  /tmp/f6-npu/litert-npu-runtime-qualcomm-2.5.0.aar" | sha256sum -c -
           # QNN 2.53.0 Android runtime, including libQnnHtpPrepare.so needed for
           # on-device JIT compilation of NPU models.
-          curl -L --fail --retry 3 -o /tmp/f6-npu/qnn-runtime-2.53.0.aar \
-            https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar
-          echo "19145be81c2a0d9d067a8b9570dbda29686946757f482337cff25fd8126bccb7  /tmp/f6-npu/qnn-runtime-2.53.0.aar" | sha256sum -c -
+          QNN_AAR=/tmp/f6-npu/qnn-runtime-2.53.0.aar
+          QNN_OK=0
+          for url in \
+            https://repo.maven.apache.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar \
+            https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar \
+            https://maven.aliyun.com/repository/central/com/qualcomm/qti/qnn-runtime/2.53.0/qnn-runtime-2.53.0.aar; do
+            if curl -L --fail --retry 5 --retry-all-errors --retry-delay 3 -o "$QNN_AAR" "$url"; then
+              QNN_OK=1
+              break
+            fi
+            echo "::warning::QNN runtime download failed from $url; trying next mirror"
+          done
+          test "$QNN_OK" -eq 1
+          echo "19145be81c2a0d9d067a8b9570dbda29686946757f482337cff25fd8126bccb7  $QNN_AAR" | sha256sum -c -
           unzip -j /tmp/f6-npu/litert-npu-runtime-qualcomm-2.5.0.aar \
             'jni/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so' \
             'jni/arm64-v8a/libLiteRtDispatch_Qualcomm.so' \
