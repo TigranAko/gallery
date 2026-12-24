@@ -5,11 +5,12 @@
 >
 > **Status: beta.** Automated packaging/allowlist checks pass, and on-device diagnostics from
 > beta.5 confirmed that the SM8635 FP16 patch and QNN runtime load. Beta.6 fixed the missing
-> LiteRT-LM compiler-plugin directory so on-device NPU JIT compilation actually runs; beta.7 adds
-> a foreground compile service, crash-safe compile journal and native crash markers to diagnose
-> and prevent the process death seen at the end of beta.6 serialization. On-device verification of
-> NPU compile, NPU chat and benchmark is still required before a stable release. Treat this branch
-> as an experiment.
+> LiteRT-LM compiler-plugin directory so on-device NPU JIT compilation actually runs. Beta.7 adds
+> a foreground compile service, crash-safe compile journal and native crash markers; on-device it
+> compiled the Gemma3-1B SRQ model and serialized all 27 QNN context binaries. NPU chat then hit a
+> per-run Qualcomm options error during LiteRT invocation; beta.8 embeds the dispatch options shim
+> in `libf6npu_patch.so` to fix that path. On-device verification of NPU chat and benchmark is
+> still required before a stable release. Treat this branch as an experiment.
 
 [![Build Android APK](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml/badge.svg?branch=f6-npu)](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -25,7 +26,7 @@ Poco F6). This branch adds it experimentally:
 | LiteRT-LM | `0.21.0` Android JNI, patched by `scripts/patch_f6_litertlm_jni.py` |
 | LiteRT NPU runtime | `2.5.0` Qualcomm compiler plugin + dispatch |
 | Qualcomm QNN | `2.53.0`, Hexagon V73 libraries including `libQnnHtpPrepare.so` |
-| SM8635 helper | `libf6npu_patch.so` (QNN 2.53 SM8635 FP16 capability patch) |
+| SM8635 helper | `libf6npu_patch.so` (QNN 2.53 SM8635 FP16 capability + dispatch options shim) |
 | Model | `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, 1,024,721,184 bytes |
 | Model source | GitHub Release [`f6-npu-models-v1`](https://github.com/TigranAko/gallery/releases/tag/f6-npu-models-v1) |
 | Allowlist | `sm8635` added to the `qualcomm_hexagon_v73` device-requirement group |
@@ -45,6 +46,19 @@ branch at `0x5eb414` in `liblitertlm_jni.so` so the existing fallback reuses the
 directory as the compiler-plugin directory, and installs the patched AAR into a local Maven
 repository. `scripts/verify_f6_apk.py` checks the patched JNI hash and the NOP instruction in the
 final APK.
+
+### Why beta.8 patches dispatch run options
+
+Beta.7 diagnosed a separate runtime failure after successful NPU compilation and context loading:
+LiteRT-LM `0.21.0` supplies per-run `LiteRtOptions` to the compiled model without a Qualcomm
+options payload. Qualcomm dispatch `2.5.0` rejects those options with
+`Failed to find Qualcomm options in LiteRtOptions` / `kLiteRtStatusErrorNotFound` (6), so the
+`DELEGATE` node fails its invoke even though the JIT-compiled QNN contexts are valid. LiteRT's
+dispatch delegate is designed to keep compile-time options when the dispatch backend reports
+`kLiteRtStatusErrorUnsupported` (5). Beta.8 expands `libf6npu_patch.so` to replace the
+`invocation_context_set_options` entry in the loaded dispatch interface table with a shim that
+downgrades status 6 to 5 and retries nothing, matching the workaround previously validated in
+Termux. `F6NpuPatch.status()` reports `loaded+options_shim` in diagnostics when installed.
 
 ## Install the beta
 
@@ -68,8 +82,8 @@ and warns in the log.
    needed.
 3. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start
    compilation. The report in `Downloads/gallery-f6-diagnostics-*-npu-compile*.txt` must show
-   `compiler_plugins_applied=1`, QNN contexts and cache files; `No compiler library dir set` is
-   treated as a failure.
+   `compiler_plugins_applied=1`, 27 QNN contexts, 27 serialized context binaries and cache files;
+   `No compiler library dir set` is treated as a failure.
 4. In the model settings choose the **NPU** accelerator, start a chat and test short and long
    prompts. If initialization fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
@@ -78,7 +92,8 @@ and warns in the log.
 
 ### Known risks and limitations
 
-- On-device verification of beta.7 NPU compile/chat/benchmark is still pending. If a compile
+- Beta.7 on-device NPU compile succeeded (27 QNN contexts, 27 serialized context binaries), but
+  NPU chat still needs beta.8 on-device verification together with the benchmark. If a compile
   process dies, the next launch automatically saves a `npu-compile-aborted` report with the
   compile journal and native crash marker to `Downloads`.
 - `libf6npu_patch.so` flips the SM8635 FP16 capability byte at `+0x2d` in the pinned QNN `2.53.0`

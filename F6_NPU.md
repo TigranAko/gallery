@@ -22,7 +22,7 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   - Adds `sm8550`, `sm8550p` and `sm8635` to the `qualcomm_hexagon_v73` device-requirement group.
 - `Android/src/gradle/libs.versions.toml`: `litertlm-android` **0.21.0**.
 - `Android/src/app/build.gradle.kts`: `jniLibs.useLegacyPackaging = true`, arm64-v8a only.
-- Native NPU stack (beta.6):
+- Native NPU stack (beta.8):
   - **LiteRT-LM** `0.21.0` JNI (`liblitertlm_jni.so`), `libLiteRt.so` from `litert-ynnpack` 2.5.0.
     The JNI is patched by `scripts/patch_f6_litertlm_jni.py`: the conditional branch at
     `0x5eb414` (`HasNvidiaDispatchLibrary`) is replaced with `NOP`, so the existing fallback
@@ -40,8 +40,14 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     (compile, chat or benchmark). It flips the QNN 2.53 SM8635 `SocInfo` FP16 capability byte
     (`+0x2d`, `0 → 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
     rejects float/INT16 ops with `The SocModel doesn't support FP16` (`error=3110`), so the
-    compiler plugin falls back to CPU. The patch is a no-op on other SoCs and is version-specific:
-    QNN must stay pinned to `2.53.0` until the offset and hashes are revalidated.
+    compiler plugin falls back to CPU. It also patches the Qualcomm dispatch `2.5.0` interface
+    table (`invocation_context_set_options`, 25th entry point) so per-run `LiteRtOptions`
+    without a Qualcomm payload return `kLiteRtStatusErrorUnsupported` (5) instead of
+    `kLiteRtStatusErrorNotFound` (6); LiteRT then keeps the compile-time options instead of
+    failing `Node number 79 (DELEGATE)`. `F6NpuPatch.status()` reports `loaded+options_shim` when
+    both patches are installed. The patch is a no-op on other SoCs and is version-specific: QNN
+    and dispatch/plugin must stay pinned to `2.53.0` / `2.5.0` until offsets and hashes are
+    revalidated.
   - CI pins the Maven AAR SHA-256 hashes and `scripts/verify_f6_apk.py` checks every library's
     exact size/hash (including the patched `liblitertlm_jni.so` and `libf6npu_patch.so`) and the
     `LiteRtDispatchQueryInterface` / `LiteRtCompilerPluginQueryInterface` entry points.
@@ -126,7 +132,7 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 
 ## Test on the device
 
-1. Install the beta.7 APK (versionCode 58) and open **Edge Gallery**.
+1. Install the beta.8 APK (versionCode 59) and open **Edge Gallery**.
 2. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
 3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist now points to
    `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
@@ -135,7 +141,9 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
    Watch progress/logcat; after success check `Downloads` for the compile report
    (`gallery-f6-diagnostics-*-npu-compile*.txt`).
 5. In the model settings choose the **NPU** accelerator, start a chat and test short and long
-   prompts. If initialization fails, use **Settings → Save diagnostic logs** and inspect
+   prompts. The chat report should show `f6_patch=loaded+options_shim`, no
+   `Failed to find Qualcomm options in LiteRtOptions`, and successful NPU graph execution. If
+   inference fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
 6. Run the benchmark on NPU and check that `~/start_npu.sh` still starts and responds on
    `/v1/models` after NPU use.
@@ -212,6 +220,10 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
     consistent with the process being frozen/LMK-killed while in the background or with a native
     abort whose logcat writer died with it.
 - Beta.7 (versionCode 58):
+  - GitHub Actions run `51595937209` succeeded: `F6NpuAllowlistTest`,
+    `scripts/verify_f6_apk.py` and stable signing checks passed. APK: 176,448,657 bytes,
+    SHA-256 `59bc0e6ddb90f34e9444766cac5ba162c1c3c9dbf6c0928e6b78cb0af1970887`, copied to
+    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.7.apk`.
   - Runs NPU compilation under a `dataSync` foreground service (`NpuCompileService`) with a
     partial wake lock, so the process stays unfrozen and has foreground priority while the
     multi-minute native compile and cache write run (the screen may be turned off).
@@ -225,4 +237,24 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
   - On the next launch, `NpuDiagnostics` archives the previous session's logcat/journal/crash
     marker and automatically saves a `npu-compile-aborted` report to `Downloads` if the journal
     has no `event=finished` line, so a process death is captured without adb or manual action.
-  - On-device verification of NPU compile, NPU chat and benchmark: **pending**.
+  - On-device beta.7 verification (report
+    `gallery-f6-diagnostics-20261224-165748-npu-compile.txt`): NPU JIT compile succeeded with
+    `compiler_plugins_applied=1`, `qnn_contexts_created=27`, `serialized_context_bins=27`,
+    `jit_model_reserialized=true` and no native crash marker. NPU chat then failed on invoke with
+    `Failed to find Qualcomm options in LiteRtOptions` (status 6), `Failed to set dispatch
+    invocation options: 6` and `Node number 79 (DELEGATE) failed to invoke`; this is fixed by
+    beta.8.
+- Beta.8 (versionCode 59):
+  - Extends `libf6npu_patch.so` with a Qualcomm dispatch options shim installed before LiteRT
+    initializes the dispatch runtime. The shim patches the `LiteRtDispatchInterface_V1`
+    `invocation_context_set_options` slot and maps status 6 to status 5 so LiteRT keeps the
+    compile-time QNN options. `F6NpuPatch` JNI re-checks installation and diagnostics report
+    `loaded+options_shim`.
+  - GitHub Actions run `51601897921` (commit `6b2bd8ed`) succeeded: `F6NpuAllowlistTest`,
+    `scripts/verify_f6_apk.py` (including the new dispatch-shim marker and JNI export) and
+    stable signing checks passed.
+  - APK: 176,450,041 bytes, SHA-256
+    `6527c58a03e3da04edfcbd224393326abd108c095dc286aaf4167293317cb021`, copied to
+    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.8.apk`.
+  - Published as pre-release `v1.0.23-f6-npu-beta.8` with the APK asset.
+  - On-device verification of NPU chat and benchmark: **pending**.
