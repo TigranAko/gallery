@@ -126,7 +126,7 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 
 ## Test on the device
 
-1. Install the beta.6 APK (versionCode 57) and open **Edge Gallery**.
+1. Install the beta.7 APK (versionCode 58) and open **Edge Gallery**.
 2. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
 3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist now points to
    `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
@@ -205,4 +205,24 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
   - APK: 176,430,493 bytes, SHA-256
     `9469e791b2f9349807b0d9c7f79298dec9f7c122edcf0f97c74f4c2119301469`, copied to
     `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.6.apk`.
+  - On-device beta.6 diagnostics confirmed the patched JNI loads the compiler plugin and QNN
+    compiles all 27 subgraphs (1 prefill + 26 decode partitions) and serializes context binaries,
+    but the app process died near the end of serialization before writing the cache file. The
+    report stopped after `QnnContext_getBinary done ... context = 0x1a` with no crash buffer,
+    consistent with the process being frozen/LMK-killed while in the background or with a native
+    abort whose logcat writer died with it.
+- Beta.7 (versionCode 58):
+  - Runs NPU compilation under a `dataSync` foreground service (`NpuCompileService`) with a
+    partial wake lock, so the process stays unfrozen and has foreground priority while the
+    multi-minute native compile and cache write run (the screen may be turned off).
+  - Adds a crash-safe compile journal (`cache/diagnostics/npu-compile-timeline.txt`) with
+    `event=start`, stage transitions, periodic heartbeats (RSS/HWM/VmSize, MemAvailable, cache
+    bytes, signals, last log line), `event=outcome` and `event=finished`. The journal is synced
+    to disk on every line.
+  - `libf6npu_patch.so` installs async-signal-safe crash handlers for `SIGABRT/SIGSEGV/SIGBUS/
+    SIGILL/SIGFPE` that append `native-crash.txt` with signal, fault address and PC/LR/SP before
+    exiting.
+  - On the next launch, `NpuDiagnostics` archives the previous session's logcat/journal/crash
+    marker and automatically saves a `npu-compile-aborted` report to `Downloads` if the journal
+    has no `event=finished` line, so a process death is captured without adb or manual action.
   - On-device verification of NPU compile, NPU chat and benchmark: **pending**.

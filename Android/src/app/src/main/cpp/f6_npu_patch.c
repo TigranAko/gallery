@@ -21,10 +21,16 @@
 
 #include <android/log.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <link.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <ucontext.h>
+#include <unistd.h>
 
 #define TAG "F6NpuPatch"
 #define LOGI(...)                                  \
@@ -54,6 +60,83 @@
 
 static char g_self_dir[512];
 static uintptr_t g_prepare_base;
+static int g_crash_fd = -1;
+
+/*
+ * Crash marker for native aborts/segfaults. The app's in-process logcat writer can be killed
+ * together with the process on a fatal signal, so write a tiny async-signal-safe marker straight
+ * to the app's cache/diagnostics directory. SIGKILL (e.g. LMK) cannot be intercepted; the Kotlin
+ * compile heartbeat file covers that case.
+ */
+static void open_crash_log(void) {
+  char pkg[128];
+  pkg[0] = '\0';
+  FILE *f = fopen("/proc/self/cmdline", "re");
+  if (f) {
+    size_t n = fread(pkg, 1, sizeof(pkg) - 1, f);
+    fclose(f);
+    pkg[n] = '\0';
+  }
+  if (!pkg[0]) return;
+  /* Strip a process suffix such as ":remote"; diagnostics live in the main process data dir. */
+  char *colon = strchr(pkg, ':');
+  if (colon != NULL) *colon = '\0';
+  char path[512];
+  snprintf(path, sizeof(path),
+           "/data/user/0/%s/cache/diagnostics/native-crash.txt", pkg);
+  char dir[512];
+  snprintf(dir, sizeof(dir), "/data/user/0/%s/cache/diagnostics", pkg);
+  mkdir(dir, 0700);
+  int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+  if (fd < 0) {
+    snprintf(path, sizeof(path),
+             "/data/data/%s/cache/diagnostics/native-crash.txt", pkg);
+    snprintf(dir, sizeof(dir), "/data/data/%s/cache/diagnostics", pkg);
+    mkdir(dir, 0700);
+    fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+  }
+  g_crash_fd = fd;
+}
+
+static void f6_crash_handler(int sig, siginfo_t *info, void *ucontext) {
+  char buf[384];
+  unsigned long pc = 0, lr = 0, sp = 0;
+#if defined(__aarch64__)
+  if (ucontext != NULL) {
+    const ucontext_t *uc = (const ucontext_t *)ucontext;
+    pc = (unsigned long)uc->uc_mcontext.pc;
+    lr = (unsigned long)uc->uc_mcontext.regs[30];
+    sp = (unsigned long)uc->uc_mcontext.sp;
+  }
+#else
+  (void)ucontext;
+#endif
+  unsigned long addr = info != NULL ? (unsigned long)info->si_addr : 0;
+  int code = info != NULL ? info->si_code : 0;
+  int n = snprintf(buf, sizeof(buf),
+                   "F6NpuPatch fatal signal=%d code=%d tid=%d pid=%d addr=0x%lx "
+                   "pc=0x%lx lr=0x%lx sp=0x%lx\n",
+                   sig, code, (int)syscall(SYS_gettid), (int)getpid(), addr, pc, lr, sp);
+  if (g_crash_fd >= 0 && n > 0) {
+    ssize_t ignored = write(g_crash_fd, buf, (size_t)n);
+    (void)ignored;
+  }
+  _exit(128 + sig);
+}
+
+static void install_crash_handlers(void) {
+  open_crash_log();
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_sigaction = f6_crash_handler;
+  sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGABRT, &sa, NULL);
+  sigaction(SIGSEGV, &sa, NULL);
+  sigaction(SIGBUS, &sa, NULL);
+  sigaction(SIGILL, &sa, NULL);
+  sigaction(SIGFPE, &sa, NULL);
+}
 
 static int remember_dir_from_path(const char *path) {
   if (!path || !strstr(path, "libf6npu_patch.so")) return 0;
@@ -102,6 +185,7 @@ static int find_prepare_cb(struct dl_phdr_info *info, size_t size, void *data) {
 }
 
 __attribute__((constructor)) static void f6_npu_patch_init(void) {
+  install_crash_handlers();
   dl_iterate_phdr(find_self_cb, NULL);
   if (!g_self_dir[0]) {
     /* Fallback for linkers that report only the base name in dlpi_name. */

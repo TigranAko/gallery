@@ -4,10 +4,12 @@
 > The upstream project is [google-ai-edge/gallery](https://github.com/google-ai-edge/gallery).
 >
 > **Status: beta.** Automated packaging/allowlist checks pass, and on-device diagnostics from
-> beta.5 confirmed that the SM8635 FP16 patch and QNN runtime load. The beta.6 build fixes the
-> missing LiteRT-LM compiler-plugin directory so on-device NPU JIT compilation actually runs.
-> On-device verification of NPU compile, NPU chat and benchmark is still required before a stable
-> release. Treat this branch as an experiment.
+> beta.5 confirmed that the SM8635 FP16 patch and QNN runtime load. Beta.6 fixed the missing
+> LiteRT-LM compiler-plugin directory so on-device NPU JIT compilation actually runs; beta.7 adds
+> a foreground compile service, crash-safe compile journal and native crash markers to diagnose
+> and prevent the process death seen at the end of beta.6 serialization. On-device verification of
+> NPU compile, NPU chat and benchmark is still required before a stable release. Treat this branch
+> as an experiment.
 
 [![Build Android APK](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml/badge.svg?branch=f6-npu)](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -76,7 +78,9 @@ and warns in the log.
 
 ### Known risks and limitations
 
-- On-device verification of beta.6 NPU compile/chat/benchmark is still pending.
+- On-device verification of beta.7 NPU compile/chat/benchmark is still pending. If a compile
+  process dies, the next launch automatically saves a `npu-compile-aborted` report with the
+  compile journal and native crash marker to `Downloads`.
 - `libf6npu_patch.so` flips the SM8635 FP16 capability byte at `+0x2d` in the pinned QNN `2.53.0`
   `libQnnHtpPrepare.so`. It is version-specific: do not update QNN without revalidating the offset
   and library hash. The APK verifier pins the exact QNN library hashes.

@@ -28,6 +28,7 @@ import android.util.Log
 import com.google.ai.edge.gallery.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -50,6 +51,9 @@ object NpuDiagnostics {
   private const val LOGCAT_ROTATE_COUNT = 5
   private const val MAX_LOGCAT_BYTES = 8 * 1024 * 1024
   private const val PREVIOUS_SESSIONS = 3
+  private const val COMPILE_TIMELINE_FILE = "npu-compile-timeline.txt"
+  private const val NATIVE_CRASH_FILE = "native-crash.txt"
+  private const val JOURNAL_TAIL_LINES = 260
 
   private val KEY_NATIVE_LIBS =
     listOf(
@@ -81,9 +85,10 @@ object NpuDiagnostics {
           try {
             val dir = logcatDir(appContext)
             dir.mkdirs()
-            // Preserve the log files of previous app runs (a native crash kills this process
-            // before a report can be written; the log is recovered on the next launch).
-            archivePreviousSession(dir)
+            // Preserve the log files and compile journal of previous app runs (a native crash
+            // kills this process before a report can be written; the data is recovered on the
+            // next launch).
+            val abortedCompile = archivePreviousSession(dir)
             val process =
               ProcessBuilder(
                   "logcat",
@@ -101,6 +106,20 @@ object NpuDiagnostics {
                 )
                 .redirectErrorStream(true)
                 .start()
+            if (abortedCompile) {
+              // The previous run died while NPU compilation was still in progress (native abort
+              // or LMK/SIGKILL). Persist a report automatically so no manual action is needed.
+              try {
+                save(
+                  appContext,
+                  reason = "npu-compile-aborted",
+                  extra =
+                    "previous_session_aborted=true\n" +
+                      "A previous NPU compile did not finish cleanly. See the compile journal " +
+                      "and native crash marker sections below.",
+                )
+              } catch (_: Throwable) {}
+            }
             // Drain the stream so the child process never blocks on a full pipe.
             process.inputStream.bufferedReader().forEachLine { line ->
               if (line.contains("Invalid") || line.contains("error", ignoreCase = true)) {
@@ -154,6 +173,12 @@ object NpuDiagnostics {
       append(deviceSection(context))
       appendLine()
       append(nativeLibrarySection(context))
+      appendLine()
+      appendLine("== NPU compile journal ==")
+      append(compileJournalSection(context))
+      appendLine()
+      appendLine("== Native crash markers ==")
+      append(nativeCrashSection(context))
       appendLine()
       appendLine("== Logcat (this app only) ==")
       append(readLogcatTail(context))
@@ -230,14 +255,136 @@ object NpuDiagnostics {
       }
     }
 
+  /** Starts a fresh NPU compile journal for the current session. */
+  fun startCompileJournal(context: Context, header: String) {
+    try {
+      val dir = logcatDir(context.applicationContext)
+      dir.mkdirs()
+      val file = File(dir, COMPILE_TIMELINE_FILE)
+      FileOutputStream(file, false).use { out ->
+        out.write((header + "\n").toByteArray(Charsets.UTF_8))
+        out.flush()
+        out.fd.sync()
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "Failed to start compile journal", t)
+    }
+  }
+
+  /** Appends one line to the current NPU compile journal (flushed and synced to survive a crash). */
+  fun appendCompileJournal(context: Context, line: String) {
+    try {
+      val dir = logcatDir(context.applicationContext)
+      dir.mkdirs()
+      val file = File(dir, COMPILE_TIMELINE_FILE)
+      val clipped = if (line.length > 1200) line.take(1199) + "…" else line
+      FileOutputStream(file, true).use { out ->
+        out.write((clipped + "\n").toByteArray(Charsets.UTF_8))
+        out.flush()
+        out.fd.sync()
+      }
+    } catch (t: Throwable) {
+      Log.w(TAG, "Failed to append compile journal", t)
+    }
+  }
+
+  /** Compact memory snapshot from procfs, safe to call while the native compiler runs. */
+  fun memorySnapshot(context: Context): String {
+    val values = HashMap<String, String>()
+    try {
+      File("/proc/self/status").forEachLine { line ->
+        val idx = line.indexOf(':')
+        if (idx > 0) {
+          val key = line.substring(0, idx).trim()
+          if (key == "VmRSS" || key == "VmHWM" || key == "VmSize" || key == "VmSwap") {
+            values[key] = line.substring(idx + 1).trim()
+          }
+        }
+      }
+    } catch (_: Throwable) {}
+    var memAvailKb = -1L
+    var swapFreeKb = -1L
+    try {
+      File("/proc/meminfo").forEachLine { line ->
+        when {
+          line.startsWith("MemAvailable:") ->
+            memAvailKb = line.filter { it.isDigit() }.toLongOrNull() ?: -1L
+          line.startsWith("SwapFree:") ->
+            swapFreeKb = line.filter { it.isDigit() }.toLongOrNull() ?: -1L
+        }
+      }
+    } catch (_: Throwable) {}
+    val availMb =
+      try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        info.availMem / 1024 / 1024
+      } catch (_: Throwable) {
+        -1L
+      }
+    return "rss=${values["VmRSS"] ?: "?"} hwm=${values["VmHWM"] ?: "?"} " +
+      "vsize=${values["VmSize"] ?: "?"} vmswap=${values["VmSwap"] ?: "?"} " +
+      "mem_available_mb=$memAvailKb swap_free_mb=$swapFreeKb am_avail_mb=$availMb"
+  }
+
+  private fun tailLines(file: File, maxLines: Int): List<String> {
+    if (!file.isFile) return emptyList()
+    return try {
+      file.readLines(Charsets.UTF_8).takeLast(maxLines)
+    } catch (_: Throwable) {
+      emptyList()
+    }
+  }
+
+  private fun sessionDirs(dir: File): List<File> {
+    val result = ArrayList<File>()
+    result.add(dir)
+    for (index in 0 until PREVIOUS_SESSIONS) {
+      val sub = File(dir, "previous-$index")
+      if (sub.isDirectory) result.add(sub)
+    }
+    return result
+  }
+
+  private fun compileJournalSection(context: Context): String {
+    val dir = logcatDir(context.applicationContext)
+    val chunks = ArrayList<String>()
+    var linesLeft = JOURNAL_TAIL_LINES
+    for (sessionDir in sessionDirs(dir)) {
+      if (linesLeft <= 0) break
+      val file = File(sessionDir, COMPILE_TIMELINE_FILE)
+      val lines = tailLines(file, linesLeft)
+      if (lines.isEmpty()) continue
+      val label = if (sessionDir == dir) "current" else sessionDir.name
+      val text = lines.joinToString("\n")
+      chunks.add("-- $label (${lines.size} lines shown) --\n$text\n")
+      linesLeft -= lines.size
+    }
+    return if (chunks.isEmpty()) "(no compile journal recorded)\n" else chunks.joinToString("")
+  }
+
+  private fun nativeCrashSection(context: Context): String {
+    val dir = logcatDir(context.applicationContext)
+    val chunks = ArrayList<String>()
+    for (sessionDir in sessionDirs(dir)) {
+      val file = File(sessionDir, NATIVE_CRASH_FILE)
+      val lines = tailLines(file, 40)
+      if (lines.isEmpty()) continue
+      val label = if (sessionDir == dir) "current" else sessionDir.name
+      chunks.add("-- $label --\n" + lines.joinToString("\n") + "\n")
+    }
+    return if (chunks.isEmpty()) "(no native crash marker recorded)\n" else chunks.joinToString("")
+  }
+
   /**
-   * Moves the log files of the run that just ended into a rotating set of archive directories so
-   * a crash log is not overwritten when the app is relaunched.
+   * Moves the files of the run that just ended into a rotating set of archive directories so a
+   * crash log/journal is not overwritten when the app is relaunched. Returns true when the just
+   * archived session had an NPU compile that did not write its final journal line.
    */
-  private fun archivePreviousSession(dir: File) {
-    val currentFiles =
-      dir.listFiles()?.filter { it.isFile && it.name.startsWith(LOGCAT_FILE) } ?: return
-    if (currentFiles.isEmpty()) return
+  private fun archivePreviousSession(dir: File): Boolean {
+    val currentFiles = dir.listFiles()?.filter { it.isFile } ?: return false
+    if (currentFiles.isEmpty()) return false
     for (index in PREVIOUS_SESSIONS - 1 downTo 0) {
       val source = File(dir, "previous-$index")
       if (!source.exists()) continue
@@ -252,6 +399,12 @@ object NpuDiagnostics {
     for (file in currentFiles) {
       file.renameTo(File(target, file.name))
     }
+    val timeline = File(target, COMPILE_TIMELINE_FILE)
+    if (timeline.isFile) {
+      val last = tailLines(timeline, 5).lastOrNull { it.isNotBlank() } ?: ""
+      if (!last.contains("event=finished")) return true
+    }
+    return File(target, NATIVE_CRASH_FILE).isFile
   }
 
   /**

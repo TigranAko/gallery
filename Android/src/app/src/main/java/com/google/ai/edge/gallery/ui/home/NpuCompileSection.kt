@@ -94,8 +94,9 @@ fun NpuCompileSection(modelManagerViewModel: ModelManagerViewModel) {
     Text(
       "Precompiles a downloaded or imported .litertlm model into the persistent NPU cache " +
         "shared with NPU chat. The first compile can take 1-10 minutes and several GB of RAM; " +
-        "close other apps and keep the screen on. Select the NPU accelerator in the model " +
-        "settings to run the compiled model on the Hexagon NPU.",
+        "close other apps and keep the app in the foreground notification while it compiles " +
+        "(you can turn the screen off). Select the NPU accelerator in the model settings to run " +
+        "the compiled model on the Hexagon NPU.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

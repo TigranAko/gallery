@@ -52,6 +52,7 @@ object NpuModelCompiler {
   const val NPU_RUNTIME_VERSION = "2.5.0"
   const val QNN_VERSION = "2.53.0"
   private const val PROGRESS_INTERVAL_MS = 1500L
+  private const val JOURNAL_INTERVAL_MS = 5000L
   private const val MIN_FREE_DISK_BYTES = 1L shl 30
   private const val MIN_FREE_RAM_BYTES = 512L shl 20
   private const val MAX_EVIDENCE_LINES = 160
@@ -115,14 +116,31 @@ object NpuModelCompiler {
       val startMs = System.currentTimeMillis()
       val signals = CompileLogSignals()
       var logMark = NpuDiagnostics.logcatMark(appContext)
+      var journalLastMs = 0L
       try {
         val cache = cacheDir(appContext)
         val beforeFiles = cacheFiles(cache)
+        cacheBytes = beforeFiles.sumOf { it.length() }
+        // Keep the process foreground/unfrozen while the native compiler runs for minutes and
+        // allocates several GB. Without this Android may freeze or LMK-kill the process while
+        // serializing the compiled contexts.
+        NpuCompileService.start(appContext, target.displayName)
+        NpuDiagnostics.startCompileJournal(
+          appContext,
+          buildString {
+            append("event=start ")
+            append("version=${com.google.ai.edge.gallery.BuildConfig.VERSION_NAME} ")
+            append("model=${target.displayName} path=${target.path} size=${target.fileSizeBytes} ")
+            append("max_tokens=${target.maxTokens} cache=${cache.absolutePath} ")
+            append("cache_bytes=$cacheBytes free_disk_mb=${mb(cache.usableSpace)} ")
+            append(NpuDiagnostics.memorySnapshot(appContext))
+          },
+        )
         _state.value =
           CompileState.Running(
             targetName = target.displayName,
             elapsedMs = 0L,
-            cacheBytes = beforeFiles.sumOf { it.length() },
+            cacheBytes = cacheBytes,
             lastLog = "Initializing NPU engine…",
           )
         val outcome =
@@ -133,16 +151,33 @@ object NpuModelCompiler {
             while (!work.isCompleted) {
               delay(PROGRESS_INTERVAL_MS)
               val (chunk, newMark) = NpuDiagnostics.logcatSince(appContext, logMark)
-              if (chunk.isNotEmpty()) signals.scan(chunk)
+              if (chunk.isNotEmpty()) {
+                signals.scan(chunk)
+                for (line in importantLogLines(chunk)) {
+                  NpuDiagnostics.appendCompileJournal(appContext, "event=log line=$line")
+                }
+              }
               logMark = newMark
               val elapsed = System.currentTimeMillis() - startMs
+              val currentCacheBytes = cacheFiles(cache).sumOf { it.length() }
+              val lastLog = lastCompileLog(appContext)
               _state.value =
                 CompileState.Running(
                   targetName = target.displayName,
                   elapsedMs = elapsed,
-                  cacheBytes = cacheFiles(cache).sumOf { it.length() },
-                  lastLog = lastCompileLog(appContext),
+                  cacheBytes = currentCacheBytes,
+                  lastLog = lastLog,
                 )
+              val now = System.currentTimeMillis()
+              if (now - journalLastMs >= JOURNAL_INTERVAL_MS) {
+                journalLastMs = now
+                NpuDiagnostics.appendCompileJournal(
+                  appContext,
+                  "event=heartbeat elapsed_ms=$elapsed cache_bytes=$currentCacheBytes " +
+                    "signals=${signals.compact()} last=${clipLine(lastLog)} " +
+                    NpuDiagnostics.memorySnapshot(appContext),
+                )
+              }
             }
             work.await()
           }
@@ -168,6 +203,12 @@ object NpuModelCompiler {
             freeDiskBytes = cache.usableSpace,
             signals = signals,
           )
+        NpuDiagnostics.appendCompileJournal(
+          appContext,
+          "event=outcome success=$success elapsed_ms=$elapsedMs cache_bytes=$cacheBytes " +
+            "signals=${signals.compact()} message=${clipLine(message)} " +
+            NpuDiagnostics.memorySnapshot(appContext),
+        )
         reportName =
           NpuDiagnostics.save(
             context = appContext,
@@ -176,6 +217,11 @@ object NpuModelCompiler {
           )
       } catch (t: Throwable) {
         Log.e(TAG, "NPU compilation crashed", t)
+        NpuDiagnostics.appendCompileJournal(
+          appContext,
+          "event=exception error=${t.javaClass.name}: ${t.message} " +
+            NpuDiagnostics.memorySnapshot(appContext),
+        )
         message = "Compilation failed: ${t.javaClass.simpleName}: ${t.message}"
         elapsedMs = System.currentTimeMillis() - startMs
         try {
@@ -196,6 +242,14 @@ object NpuModelCompiler {
             )
         } catch (_: Throwable) {}
       } finally {
+        // Always terminate the journal with event=finished so the next launch knows this compile
+        // ended cleanly and does not treat the session as a crash.
+        NpuDiagnostics.appendCompileJournal(
+          appContext,
+          "event=finished success=$success elapsed_ms=$elapsedMs cache_bytes=$cacheBytes " +
+            "report=$reportName message=${clipLine(message)} " +
+            NpuDiagnostics.memorySnapshot(appContext),
+        )
         _state.value =
           CompileState.Finished(
             targetName = target.displayName,
@@ -205,6 +259,7 @@ object NpuModelCompiler {
             cacheBytes = cacheBytes,
             reportName = reportName,
           )
+        NpuCompileService.stop(appContext)
         running.set(false)
       }
     }
@@ -459,6 +514,11 @@ object NpuModelCompiler {
         "Failed to load libf6npu_patch.so (SM8635 FP16 capability patch)",
       )
     }
+    NpuDiagnostics.appendCompileJournal(
+      context,
+      "event=engine_init_start patch=${F6NpuPatch.status()} " +
+        NpuDiagnostics.memorySnapshot(context),
+    )
     val startNs = System.nanoTime()
     var initialized = false
     var failure: Throwable? = null
@@ -476,15 +536,35 @@ object NpuModelCompiler {
       ExperimentalFlags.enableSpeculativeDecoding = false
       engine.initialize()
       initialized = true
+      NpuDiagnostics.appendCompileJournal(
+        context,
+        "event=engine_initialized elapsed_ms=${(System.nanoTime() - startNs) / 1_000_000} " +
+          NpuDiagnostics.memorySnapshot(context),
+      )
     } catch (t: Throwable) {
       failure = t
       Log.e(TAG, "NPU compilation failed for ${target.displayName}", t)
+      NpuDiagnostics.appendCompileJournal(
+        context,
+        "event=engine_failed error=${t.javaClass.name}: ${t.message} " +
+          NpuDiagnostics.memorySnapshot(context),
+      )
     } finally {
+      NpuDiagnostics.appendCompileJournal(
+        context,
+        "event=engine_close_start elapsed_ms=${(System.nanoTime() - startNs) / 1_000_000} " +
+          NpuDiagnostics.memorySnapshot(context),
+      )
       try {
         engine.close()
       } catch (_: Throwable) {}
       ExperimentalFlags.enableBenchmark = false
       ExperimentalFlags.enableSpeculativeDecoding = false
+      NpuDiagnostics.appendCompileJournal(
+        context,
+        "event=engine_closed elapsed_ms=${(System.nanoTime() - startNs) / 1_000_000} " +
+          NpuDiagnostics.memorySnapshot(context),
+      )
     }
     val elapsedMs = (System.nanoTime() - startNs) / 1_000_000
     val afterFiles = cacheFiles(cache)
@@ -497,6 +577,12 @@ object NpuModelCompiler {
         "stacktrace=$t\nelapsed_engine_ms=$elapsedMs\nnew_cache_files=${newFiles.size}",
       )
     }
+    NpuDiagnostics.appendCompileJournal(
+      context,
+      "event=cache_scanned files=${afterFiles.size} new=${newFiles.size} " +
+        "bytes=${afterFiles.sumOf { it.length() }} " +
+        NpuDiagnostics.memorySnapshot(context),
+    )
     val detail =
       buildString {
         appendLine("elapsed_engine_ms=$elapsedMs")
@@ -547,6 +633,33 @@ object NpuModelCompiler {
       }
       append(signals.summary())
     }
+
+  private val IMPORTANT_LOG_MARKERS =
+    listOf(
+      "Creating new QNN context",
+      "QnnContext_getBinary done",
+      "Serialized a context bin",
+      "Starting QNN compilation",
+      "JIT compilation changed model",
+      "Flatbuffer model initialized from cached",
+    )
+
+  /** Picks durable stage-transition lines from a logcat chunk for the compile journal. */
+  private fun importantLogLines(chunk: String): List<String> {
+    val result = ArrayList<String>()
+    for (raw in chunk.lineSequence()) {
+      val trimmed = raw.trim()
+      if (trimmed.isEmpty()) continue
+      if (IMPORTANT_LOG_MARKERS.any { trimmed.contains(it) }) {
+        val normalized = LOGCAT_PREFIX.replaceFirst(trimmed, "")
+        result.add(clipLine(normalized, 420))
+      }
+    }
+    return result.takeLast(8)
+  }
+
+  private fun clipLine(line: String, max: Int = 260): String =
+    if (line.length > max) line.take(max - 1) + "…" else line
 
   private fun lastCompileLog(context: Context): String {
     val tail = NpuDiagnostics.recentLogcat(context, maxBytes = 16384)

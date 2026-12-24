@@ -62,8 +62,8 @@ EXPECTED_LIBS = {
         "2ea5629b44237769c11d23e4db0b03418aab0ee2ed42d1f9b91a64e953d9c82a",
     ),
     "lib/arm64-v8a/libf6npu_patch.so": (
-        10_624,
-        "f8303c193682ac4d790768224d3cf8f2fd176471b213e7a27fa801b9c453ec03",
+        12_728,
+        "ed9f46a9af8bc7e3dd141859320d8abe4bc0f810e2297b1125fb077722c7fccd",
     ),
 }
 
