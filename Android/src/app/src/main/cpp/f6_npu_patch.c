@@ -26,7 +26,9 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
@@ -61,6 +63,131 @@
 static char g_self_dir[512];
 static uintptr_t g_prepare_base;
 static int g_crash_fd = -1;
+
+/*
+ * LiteRT-LM 0.21.0 passes a non-null per-run LiteRtOptions object to
+ * LiteRtCompiledModel::Run at every invocation, but on Android that object only carries GPU
+ * options (if anything). The Qualcomm dispatch runtime 2.5.0 then requires a Qualcomm options
+ * payload inside those run options and fails the whole invoke with
+ * "Failed to find Qualcomm options in LiteRtOptions" (kLiteRtStatusErrorNotFound = 6) instead of
+ * reporting kLiteRtStatusErrorUnsupported (5). LiteRT's dispatch delegate treats Unsupported as
+ * "keep the compile-time options", so downgrade NotFound/Unsupported to Unsupported in the
+ * dispatch interface table. This is the same workaround validated in Termux (see
+ * npu-diag/qnn_dev_soc_preload.c) and must be installed before the first NPU invocation.
+ */
+#define F6_LITERT_STATUS_ERROR_UNSUPPORTED 5
+#define F6_LITERT_STATUS_ERROR_NOT_FOUND 6
+#define F6_DISPATCH_INTERFACE_BASIC 0
+#define F6_DISPATCH_SET_OPTIONS_INDEX 24
+
+typedef struct {
+  int32_t major;
+  int32_t minor;
+  int32_t patch;
+} f6_litert_api_version;
+
+typedef int32_t (*f6_dispatch_query_fn)(int32_t interface_id,
+                                         f6_litert_api_version version,
+                                         const void **out_interface);
+typedef int32_t (*f6_dispatch_set_options_fn)(void *invocation_context, void *options);
+
+static f6_dispatch_set_options_fn g_real_dispatch_set_options;
+static int g_dispatch_options_patched;
+static int g_dispatch_options_logged;
+
+static int32_t f6_dispatch_set_options_shim(void *invocation_context, void *options) {
+  int32_t status = F6_LITERT_STATUS_ERROR_UNSUPPORTED;
+  if (g_real_dispatch_set_options != NULL) {
+    status = g_real_dispatch_set_options(invocation_context, options);
+  }
+  if (status == F6_LITERT_STATUS_ERROR_NOT_FOUND ||
+      status == F6_LITERT_STATUS_ERROR_UNSUPPORTED) {
+    if (!g_dispatch_options_logged) {
+      g_dispatch_options_logged = 1;
+      LOGI("Qualcomm per-invoke options status %d downgraded to unsupported; "
+           "compile-time options stay active", status);
+    }
+    return F6_LITERT_STATUS_ERROR_UNSUPPORTED;
+  }
+  return status;
+}
+
+/*
+ * dlopen()s libLiteRtDispatch_Qualcomm.so from our nativeLibraryDir (or reuses the already
+ * loaded copy), asks it for the basic dispatch interface table and replaces the
+ * invocation_context_set_options entry with the shim above. Safe to call repeatedly.
+ */
+static int install_dispatch_options_shim(void) {
+  if (g_dispatch_options_patched) return 1;
+  if (!g_self_dir[0]) {
+    LOGE("cannot install dispatch options shim: nativeLibraryDir is unknown");
+    return 0;
+  }
+  char path[600];
+  snprintf(path, sizeof(path), "%s/libLiteRtDispatch_Qualcomm.so", g_self_dir);
+  void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+  if (!handle) {
+    LOGE("dispatch options shim: dlopen %s failed: %s", path, dlerror());
+    return 0;
+  }
+  f6_dispatch_query_fn query =
+      (f6_dispatch_query_fn)dlsym(handle, "LiteRtDispatchQueryInterface");
+  if (!query) {
+    LOGE("dispatch options shim: LiteRtDispatchQueryInterface not found: %s", dlerror());
+    return 0;
+  }
+  const void *iface = NULL;
+  f6_litert_api_version version = {1, 0, 0};
+  int32_t status = query(F6_DISPATCH_INTERFACE_BASIC, version, &iface);
+  if (status != 0 || iface == NULL) {
+    LOGE("dispatch options shim: query failed status=%d iface=%p", status, iface);
+    return 0;
+  }
+  const uint16_t *header = (const uint16_t *)iface;
+  uint16_t struct_size = header[0];
+  uint16_t major_version = header[1];
+  size_t slot_offset = 8 + (size_t)F6_DISPATCH_SET_OPTIONS_INDEX * sizeof(void *);
+  if (major_version != 1 || struct_size < slot_offset + sizeof(void *)) {
+    LOGE("dispatch options shim: unexpected interface layout size=%u major=%u",
+         struct_size, major_version);
+    return 0;
+  }
+  void **slot = (void **)((uintptr_t)iface + slot_offset);
+  void *original = *slot;
+  if (original == NULL) {
+    LOGE("dispatch options shim: invocation_context_set_options slot is null");
+    return 0;
+  }
+  if (original == (void *)f6_dispatch_set_options_shim) {
+    g_dispatch_options_patched = 1;
+    return 1;
+  }
+  long page_size = sysconf(_SC_PAGESIZE);
+  if (page_size <= 0) page_size = 4096;
+  void *page = (void *)((uintptr_t)slot & ~((uintptr_t)page_size - 1));
+  if (mprotect(page, (size_t)page_size, PROT_READ | PROT_WRITE) != 0) {
+    LOGE("dispatch options shim: mprotect failed");
+    return 0;
+  }
+  g_real_dispatch_set_options = (f6_dispatch_set_options_fn)original;
+  __atomic_store_n(slot, (void *)f6_dispatch_set_options_shim, __ATOMIC_RELEASE);
+  g_dispatch_options_patched = 1;
+  LOGI("Qualcomm dispatch per-invoke options shim installed (%p -> %p)", original,
+       (void *)f6_dispatch_set_options_shim);
+  return 1;
+}
+
+/*
+ * Called from Kotlin F6NpuPatch.ensureLoaded() after System.loadLibrary(). Kept as a JNI export
+ * so the app can retry installation and record whether the shim is active in diagnostics.
+ */
+__attribute__((visibility("default"))) uint8_t
+Java_com_google_ai_edge_gallery_common_F6NpuPatch_nativeInstallDispatchOptionsShim(void *env,
+                                                                                   void *thiz) {
+  (void)env;
+  (void)thiz;
+  return install_dispatch_options_shim() ? 1 : 0;
+}
 
 /*
  * Crash marker for native aborts/segfaults. The app's in-process logcat writer can be killed
@@ -195,6 +322,10 @@ __attribute__((constructor)) static void f6_npu_patch_init(void) {
     LOGE("could not locate own nativeLibraryDir");
     return;
   }
+  /* Install the dispatch options shim before LiteRT loads/initializes the Qualcomm dispatch
+   * library. This is independent of the QNN Prepare FP16 patch below, so do it first. */
+  (void)install_dispatch_options_shim();
+
   char path[600];
   snprintf(path, sizeof(path), "%s/libQnnHtpPrepare.so", g_self_dir);
   void *handle = dlopen(path, RTLD_NOW | RTLD_GLOBAL);

@@ -62,8 +62,8 @@ EXPECTED_LIBS = {
         "2ea5629b44237769c11d23e4db0b03418aab0ee2ed42d1f9b91a64e953d9c82a",
     ),
     "lib/arm64-v8a/libf6npu_patch.so": (
-        12_728,
-        "ed9f46a9af8bc7e3dd141859320d8abe4bc0f810e2297b1125fb077722c7fccd",
+        16_080,
+        "1848ff2f7c0dbbe5dfa9bcf8cb3a2bd63bfa79a5c18fe0242b38f3946e1ef10e",
     ),
 }
 
@@ -159,7 +159,11 @@ def main() -> None:
         patch = apk.read("lib/arm64-v8a/libf6npu_patch.so")
         if b"libf6npu_patch.so" not in patch or b"SM8635" not in patch:
             fail("libf6npu_patch.so does not contain the SM8635 capability patch")
-        print("  ok SM8635 FP16 capability patch helper present")
+        if b"dispatch options shim" not in patch:
+            fail("libf6npu_patch.so does not contain the dispatch options shim")
+        if b"nativeInstallDispatchOptionsShim" not in patch:
+            fail("libf6npu_patch.so does not export the dispatch shim installer")
+        print("  ok SM8635 FP16 patch and dispatch options shim present")
 
     print("F6 NPU APK payload verified.")
 

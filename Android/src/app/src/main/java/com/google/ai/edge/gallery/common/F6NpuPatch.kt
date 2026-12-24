@@ -26,12 +26,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * QNN 2.53.0 marks SM8635 (Poco F6, Hexagon V73) as not supporting FP16 in its compiler SocInfo
  * table, which makes the offline op validator reject float/INT16 ops and prevents on-device NPU
  * JIT compilation. The hardware does support FP16; the helper flips that capability byte in
- * `libQnnHtpPrepare.so` before QNN compiles a graph. It is a no-op on all other SoCs.
+ * `libQnnHtpPrepare.so` before QNN compiles a graph. The helper also patches the Qualcomm
+ * dispatch interface so per-run options without a Qualcomm payload are reported as unsupported
+ * (compile-time NPU options stay active) instead of failing NPU inference. It is a no-op on all
+ * other SoCs.
  */
 object F6NpuPatch {
   private const val TAG = "AGF6NpuPatch"
   private const val SM8635 = "SM8635"
   private val loaded = AtomicBoolean(false)
+  @Volatile private var dispatchOptionsShimInstalled = false
+
+  private external fun nativeInstallDispatchOptionsShim(): Boolean
 
   val isTargetDevice: Boolean
     get() =
@@ -39,8 +45,9 @@ object F6NpuPatch {
         Build.SOC_MODEL.equals(SM8635, ignoreCase = true)
 
   /**
-   * Ensures the native FP16 capability patch is loaded. Must be called before LiteRT-LM creates
-   * or initializes an NPU [com.google.ai.edge.litertlm.Engine]. Safe to call repeatedly.
+   * Ensures the native FP16 capability and Qualcomm dispatch options patches are loaded. Must be
+   * called before LiteRT-LM creates or initializes an NPU
+   * [com.google.ai.edge.litertlm.Engine]. Safe to call repeatedly.
    */
   fun ensureLoaded(): Boolean {
     if (!isTargetDevice) return false
@@ -50,7 +57,18 @@ object F6NpuPatch {
       try {
         System.loadLibrary("f6npu_patch")
         loaded.set(true)
-        Log.i(TAG, "Loaded libf6npu_patch.so for $SM8635 (QNN 2.53 FP16 capability patch)")
+        dispatchOptionsShimInstalled =
+          try {
+            nativeInstallDispatchOptionsShim()
+          } catch (t: Throwable) {
+            Log.e(TAG, "Failed to install Qualcomm dispatch options shim", t)
+            false
+          }
+        Log.i(
+          TAG,
+          "Loaded libf6npu_patch.so for $SM8635 " +
+            "(QNN 2.53 FP16 capability patch, dispatch_options_shim=$dispatchOptionsShimInstalled)",
+        )
         return true
       } catch (t: Throwable) {
         Log.e(TAG, "Failed to load libf6npu_patch.so for $SM8635", t)
@@ -62,6 +80,7 @@ object F6NpuPatch {
   fun status(): String =
     when {
       !isTargetDevice -> "not applicable"
+      loaded.get() && dispatchOptionsShimInstalled -> "loaded+options_shim"
       loaded.get() -> "loaded"
       else -> "not loaded"
     }
