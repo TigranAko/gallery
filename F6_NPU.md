@@ -17,8 +17,8 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
       SHA-256 `16430b9e535c072ded4010bc92506d0c75837d4ad0e4624ca743a656e493e682`) from the public
       GitHub Release
       [`f6-npu-models-v1`](https://github.com/TigranAko/gallery/releases/tag/f6-npu-models-v1).
-      It contains no embedded QNN contexts; compile it on the phone with **Settings → Compile model
-      for this NPU**. No Hugging Face token is needed.
+      It contains no embedded QNN contexts; compile it on the phone with **Compile NPU model**
+      from the navigation drawer. No Hugging Face token is needed.
   - Adds `sm8550`, `sm8550p` and `sm8635` to the `qualcomm_hexagon_v73` device-requirement group.
 - `Android/src/gradle/libs.versions.toml`: `litertlm-android` **0.21.0**.
 - `Android/src/app/build.gradle.kts`: `jniLibs.useLegacyPackaging = true`, arm64-v8a only.
@@ -64,7 +64,7 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   - **Settings → Save diagnostic logs** writes device info, native library hashes and the app
     logcat to public `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore.
   - Chat initialization errors automatically save a report as well.
-- **Settings → Compile model for this NPU**:
+- **Compile NPU model** (navigation drawer, next to Settings and Models):
   - Lists downloaded and imported `.litertlm` models available on the device.
   - Initializes LiteRT-LM with `Backend.NPU(nativeLibraryDir)` and a persistent app-owned cache at
     `files/npu_compile_cache_v2`. This runs the patched Qualcomm compiler plugin (JIT) on the phone
@@ -126,12 +126,10 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   existing fallback that reuses `nativeLibraryDir` as the compiler-plugin directory. Verified in
   Termux with the patched 0.20.1 stand: the compiler plugin loads, applies to the model and
   creates QNN contexts; the same log signals are now checked in-app.
-- Do not run a heavy QNN JIT compile in Termux at the same time as `~/start_npu.sh` /
-  `llama-server`. A full 1B compile can consume ~9 GB RAM/IOVA, causing Android LMK to kill apps
-  and `llama-server` to fail `HTP0 buffer mapping failed`. Stop `llama-server` before compiling in
-  the app, and restart it afterwards to verify the llama.cpp NPU path still works.
-- A 4B model (e.g. Qwen3.5-4B) still has no ready-made SM8635 NPU artifact and does not fit a
-  12 GB phone as a JIT compile; use the existing llama.cpp HTP0 path for Qwen3.5-4B 16K.
+- Keep other heavy apps closed while compiling. A full 1B compile can consume ~9 GB RAM/IOVA,
+  causing the Android low-memory killer to terminate background apps.
+- A 4B model (e.g. Qwen3.5-4B) still has no ready-made SM8635 NPU artifact and may not fit a
+  12 GB phone as an on-device JIT compile.
 
 ## Build
 
@@ -152,11 +150,12 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 1. Install the beta.9 APK (versionCode 60) and open **Edge Gallery**. On first launch the old
    beta.8 cache (`files/npu_compile_cache`, ~2 GB) is deleted automatically; the new cache lives
    in `files/npu_compile_cache_v2`.
-2. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
+2. Close other heavy apps and make sure plenty of RAM is free.
 3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist points to
    `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
    `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` is incompatible and can be deleted.
-4. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start compilation.
+4. Open the navigation drawer, choose **Compile NPU model**, select `Gemma3-1B-IT NPU` and start
+   compilation.
    Expected: `qnn_contexts_created=53`, `serialized_context_bins=53`, `compiler_plugins_applied=1`
    and a cache file of about 2.0 GB. Check `Downloads` for the compile report
    (`gallery-f6-diagnostics-*-npu-compile*.txt`).
@@ -166,8 +165,7 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
    `What is the capital of France?` should answer Paris sensibly (not the beta.8 gibberish). If
    inference fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
-6. Run the benchmark on NPU and check that `~/start_npu.sh` still starts and responds on
-   `/v1/models` after NPU use.
+6. Run the benchmark on NPU and confirm it completes without errors.
 
 ## Automated checks (no device required)
 
@@ -193,7 +191,7 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
   (versionCode 54, APK 137,020,807 bytes,
   SHA-256 `e75c41e3...`).
 - Beta.4 (versionCode 55) updated to LiteRT-LM 0.21.0 + LiteRT NPU runtime 2.5.0 + QNN 2.53.0,
-  added **Compile model for this NPU**, and moved the SRQ/Q8 scripts into the repository.
+  added in-app NPU model compilation, and moved the SRQ/Q8 scripts into the repository.
   GitHub Actions run `51259287592` (commit `bcd54157`) succeeded: `F6NpuAllowlistTest` passed,
   `scripts/verify_f6_apk.py` passed all checks, and the stable signing key was confirmed.
   APK: 176,414,348 bytes, SHA-256

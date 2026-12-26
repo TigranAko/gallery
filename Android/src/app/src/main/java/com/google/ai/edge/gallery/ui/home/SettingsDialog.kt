@@ -286,9 +286,6 @@ fun SettingsDialog(
               )
             }
 
-          // On-device NPU JIT compilation.
-          NpuCompileSection(modelManagerViewModel = modelManagerViewModel)
-
           // NPU diagnostics.
           Column(
             modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},

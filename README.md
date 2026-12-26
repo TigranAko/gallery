@@ -33,7 +33,7 @@ Poco F6). This branch adds it experimentally:
 | Allowlist | `sm8635` added to the `qualcomm_hexagon_v73` device-requirement group |
 
 The SM8635 model has no embedded QNN contexts; it is JIT-compiled on the phone with
-**Settings → Compile model for this NPU**. The model is distributed without a Hugging Face token.
+**Compile NPU model** from the navigation drawer. The model is distributed without a Hugging Face token.
 Its SHA-256 is
 `16430b9e535c072ded4010bc92506d0c75837d4ad0e4624ca743a656e493e682`.
 
@@ -92,11 +92,11 @@ and warns in the log.
 
 ## Test it
 
-1. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
+1. Close other heavy apps and make sure plenty of RAM is free.
 2. Open **Gemma3-1B-IT NPU** and download/import `Gemma3-1B-IT_q8_srq_sm8635.litertlm`
    (~977 MiB). The allowlist points SM8635 at the GitHub Release asset; no Hugging Face token is
    needed.
-3. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start
+3. Open **Compile NPU model** from the navigation drawer, select `Gemma3-1B-IT NPU` and start
    compilation. The report in `Downloads/gallery-f6-diagnostics-*-npu-compile*.txt` must show
    `compiler_plugins_applied=1`, 53 QNN contexts, 53 serialized context binaries and about 2 GB of
    cache files in `files/npu_compile_cache_v2`; `No compiler library dir set` and plugin failures
@@ -104,8 +104,7 @@ and warns in the log.
 4. In the model settings choose the **NPU** accelerator, start a chat and test short and long
    prompts. If initialization fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
-5. Run the benchmark on NPU and verify that `~/start_npu.sh` still starts and responds on
-   `/v1/models` after NPU use.
+5. Run the benchmark on NPU and confirm it completes without errors.
 
 ### Known risks and limitations
 
@@ -120,11 +119,10 @@ and warns in the log.
   validator rejects float/INT16 ops with `error=3110` and the compiler plugin falls back to CPU.
 - Some firmware/SELinux policies may deny access to vendor DSP/sysfs paths. The app records
   `avc: denied` lines in its diagnostics; if the NPU runtime cannot load on such firmware, use
-  the CPU backend or the existing llama.cpp HTP0 path.
-- A 4B model (e.g. Qwen3.5-4B) does not fit a 12 GB phone as an on-device JIT compile; use the
-  existing llama.cpp HTP0 path for Qwen3.5-4B 16K.
-- Do not run a heavy QNN JIT compile in Termux at the same time as `~/start_npu.sh` /
-  `llama-server`. A full 1B compile can consume several GB of RAM/IOVA and trigger LMK.
+  the CPU backend.
+- A 4B model (e.g. Qwen3.5-4B) may not fit a 12 GB phone as an on-device JIT compile.
+- Do not run other heavy apps or QNN compiles while compiling a model in the app. A full 1B
+  compile can consume several GB of RAM/IOVA and trigger the Android low-memory killer.
 - The model and QNN runtime remain subject to their own licenses/terms.
 
 ## Automated checks

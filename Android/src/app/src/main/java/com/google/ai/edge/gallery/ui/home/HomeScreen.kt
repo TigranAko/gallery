@@ -61,6 +61,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
@@ -169,6 +170,7 @@ fun HomeScreen(
 ) {
   val uiState by modelManagerViewModel.uiState.collectAsState()
   var showSettingsDialog by remember { mutableStateOf(false) }
+  var showNpuCompileDialog by remember { mutableStateOf(false) }
   var showTosDialog by remember { mutableStateOf(!tosViewModel.getIsTosAccepted()) }
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
@@ -327,7 +329,42 @@ fun HomeScreen(
                 )
               }
               Spacer(modifier = Modifier.height(16.dp))
-              Row(modifier = Modifier.fillMaxWidth()) {
+              Card(
+                modifier =
+                  Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable {
+                    showNpuCompileDialog = true
+                    scope.launch { drawerState.close() }
+                  },
+                shape = RoundedCornerShape(24.dp),
+                colors =
+                  CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                  ),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(18.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                  Icon(
+                    Icons.Rounded.Memory,
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                      "Compile NPU model",
+                      color = MaterialTheme.colorScheme.onSurface,
+                      style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    )
+                    Text(
+                      "Prepare a .litertlm model for the Hexagon NPU",
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      style = MaterialTheme.typography.bodySmall,
+                    )
+                  }
+                }
               }
             }
           }
@@ -517,6 +554,14 @@ fun HomeScreen(
       curFirebaseAnalytics = modelManagerViewModel.readFirebaseAnalytics(),
       modelManagerViewModel = modelManagerViewModel,
       onDismissed = { showSettingsDialog = false },
+    )
+  }
+
+  // On-device NPU model compilation.
+  if (showNpuCompileDialog) {
+    NpuCompileDialog(
+      modelManagerViewModel = modelManagerViewModel,
+      onDismissed = { showNpuCompileDialog = false },
     )
   }
 

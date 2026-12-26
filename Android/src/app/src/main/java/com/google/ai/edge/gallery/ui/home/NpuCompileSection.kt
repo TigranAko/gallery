@@ -12,12 +12,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +36,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.ai.edge.gallery.common.NpuModelCompiler
 import com.google.ai.edge.gallery.data.ConfigKeys
@@ -41,7 +47,44 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Settings section that precompiles a LiteRT-LM model for the local Hexagon NPU.
+ * Dialog that precompiles a LiteRT-LM model for the local Hexagon NPU.
+ *
+ * Opened from the navigation drawer so compilation is a top-level action rather than a settings
+ * subsection. Closing the dialog does not interrupt a running compile job.
+ */
+@Composable
+fun NpuCompileDialog(modelManagerViewModel: ModelManagerViewModel, onDismissed: () -> Unit) {
+  Dialog(onDismissRequest = onDismissed) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+      Column(
+        modifier = Modifier.padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            "Compile NPU model",
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(onClick = onDismissed) { Text("Close") }
+        }
+        Column(
+          modifier = Modifier.verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          NpuCompileSection(modelManagerViewModel = modelManagerViewModel)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Precompiles a LiteRT-LM model for the local Hexagon NPU.
  *
  * Compilation initializes a LiteRT-LM [Engine] with the NPU backend and the same persistent cache
  * directory that NPU chat uses. The first initialization runs the compiler plugin and writes the
