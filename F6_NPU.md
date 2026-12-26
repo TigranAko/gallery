@@ -299,4 +299,12 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
   - Compile diagnostics additionally parse failed ops (`could not create op`, `No constructible
     op`) and non-zero `QnnGraph_finalize done. status`, reporting a plugin failure instead of a
     false CPU fallback success.
-  - CI build/release status: see the latest `Build Android APK` run on `f6-npu`.
+  - GitHub Actions run `51899827519` (commit `6f38ca61`) succeeded: `F6NpuAllowlistTest`,
+    `scripts/verify_f6_apk.py` (including the DUS-reject instruction at `0x5d610` and the patched
+    plugin SHA-256) and stable signing checks passed.
+  - APK: 176,454,529 bytes, SHA-256
+    `e926e1fdd4c8b2063cd03e7f56841f2539c1c240eab8d29277b038adf387457b`, copied to
+    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.9.apk`.
+  - Published as pre-release `v1.0.23-f6-npu-beta.9` with the APK asset.
+  - On-device beta.9 verification of NPU compile (expect 53 contexts), chat and benchmark:
+    **pending**.
