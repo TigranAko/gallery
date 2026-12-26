@@ -23,11 +23,24 @@ jobs:
       - name: Fetch QNN headers
         run: |
           set -euo pipefail
-          git clone --depth 1 https://github.com/qdsp6sw/qualcomm-ai-engine-direct-sdk.git qairt-headers
-          test -f qairt-headers/include/QNN/QnnOpDef.h
-          test -f qairt-headers/include/QNN/HTP/QnnHtpDevice.h
-          test -f qairt-headers/include/QNN/LPAI/QnnLpaiGraphPrepare.h
-          echo "QAIRT_HEADERS_DIR=$PWD/qairt-headers/include/QNN" >> "$GITHUB_ENV"
+          # Exact 2.53 top-level/HTP/System headers from a public mirror.
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/scsonic/libQwenImage21.git qnn-src-253
+          git -C qnn-src-253 sparse-checkout set qwenimage21/src/main/cpp/include/QNN
+          # Missing auxiliary backend headers (IR/LPAI/DSP/GPU/CPU/Saver/HTA).
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/marpogiii-code/Fancy-Ai.git qnn-src-base
+          git -C qnn-src-base sparse-checkout set image/src/main/cpp/sd/qnn-sdk/include/QNN
+          mkdir -p qairt/include
+          cp -r qnn-src-253/qwenimage21/src/main/cpp/include/QNN qairt/include/QNN
+          # Copy only files that are not already present from 2.53.
+          cp -rn qnn-src-base/image/src/main/cpp/sd/qnn-sdk/include/QNN/. qairt/include/QNN/
+          test -f qairt/include/QNN/QnnOpDef.h
+          test -f qairt/include/QNN/HTP/QnnHtpDeviceConfigShared.h
+          test -f qairt/include/QNN/LPAI/QnnLpaiGraphPrepare.h
+          test -f qairt/include/QNN/IR/QnnIrGraph.h
+          grep -q "QNN_SDK_BUILD_ID \"v2.53" qairt/include/QNN/QnnSdkBuildId.h
+          echo "QAIRT_HEADERS_DIR=$PWD/qairt/include/QNN" >> "$GITHUB_ENV"
 
       - name: Apply generic DynamicUpdateSlice lowering
         run: |
