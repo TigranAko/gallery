@@ -4,13 +4,14 @@
 > The upstream project is [google-ai-edge/gallery](https://github.com/google-ai-edge/gallery).
 >
 > **Status: beta.** Automated packaging/allowlist checks pass, and on-device diagnostics from
-> beta.5 confirmed that the SM8635 FP16 patch and QNN runtime load. Beta.6 fixed the missing
-> LiteRT-LM compiler-plugin directory so on-device NPU JIT compilation actually runs. Beta.7 adds
-> a foreground compile service, crash-safe compile journal and native crash markers; on-device it
-> compiled the Gemma3-1B SRQ model and serialized all 27 QNN context binaries. NPU chat then hit a
-> per-run Qualcomm options error during LiteRT invocation; beta.8 embeds the dispatch options shim
-> in `libf6npu_patch.so` to fix that path. On-device verification of NPU chat and benchmark is
-> still required before a stable release. Treat this branch as an experiment.
+> beta.5–beta.8 confirmed the SM8635 FP16 patch, QNN runtime, compiler-plugin loading and NPU graph
+> execution. Beta.8's dispatch options shim removed the per-run `LiteRtOptions` error, but NPU chat
+> output stayed incoherent: the 2.5.0 compiler plugin's Gemma2-only `DynamicUpdateSlice` lowering
+> overwrote the entire Gemma3 KV cache during decode. Beta.9 patches the compiler plugin to reject
+> `DynamicUpdateSlice` (and versions the cache so the broken beta.8 cache is discarded); Termux
+> validation produced 53 QNN contexts and correct answers. On-device verification of beta.9 NPU
+> compile, chat and benchmark is still required before a stable release. Treat this branch as an
+> experiment.
 
 [![Build Android APK](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml/badge.svg?branch=f6-npu)](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
@@ -24,7 +25,7 @@ Poco F6). This branch adds it experimentally:
 | --- | --- |
 | Upstream base | Gallery tag `1.0.23` |
 | LiteRT-LM | `0.21.0` Android JNI, patched by `scripts/patch_f6_litertlm_jni.py` |
-| LiteRT NPU runtime | `2.5.0` Qualcomm compiler plugin + dispatch |
+| LiteRT NPU runtime | `2.5.0` Qualcomm compiler plugin (DUS-reject patched) + dispatch |
 | Qualcomm QNN | `2.53.0`, Hexagon V73 libraries including `libQnnHtpPrepare.so` |
 | SM8635 helper | `libf6npu_patch.so` (QNN 2.53 SM8635 FP16 capability + dispatch options shim) |
 | Model | `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, 1,024,721,184 bytes |
@@ -60,6 +61,21 @@ dispatch delegate is designed to keep compile-time options when the dispatch bac
 downgrades status 6 to 5 and retries nothing, matching the workaround previously validated in
 Termux. `F6NpuPatch.status()` reports `loaded+options_shim` in diagnostics when installed.
 
+### Why beta.9 patches the compiler plugin (KV-cache fix)
+
+Beta.8 revealed that NPU chat on Gemma3-1B SRQ produced incoherent answers even after the options
+shim. Comparing NPU and CPU decode KV caches proved the root cause: LiteRT NPU runtime `2.5.0`'s
+`BuildDynamicUpdateSliceOp` implements a Gemma2-only lowering assuming the KV time axis is dim 1.
+Gemma3 uses dim 2 for K `[1,1,1280,256]` and dim 3 for V `[1,1,256,1280]`, so the decode graph
+filled all 1280 KV positions with the last token (and prefill fell back to CPU after QNN error
+`3110`). Beta.9 patches the plugin at `0x5d610` (`b.ne 0x5d724` → `b 0x5d724`) via
+`scripts/patch_f6_qnn_plugin.py`, making `DynamicUpdateSlice` always take the error path so the
+correct TFLite CPU kernel performs the KV update. This applies to any `.litertlm` model. In Termux
+the patched plugin compiled Gemma3-1B SRQ into 53 QNN contexts (2,010,186,176-byte cache) and
+answered plain, one-word and number-list prompts correctly; decode updated only KV position 0.
+Because beta.8's cache contains the broken 27-context decode graph, beta.9 moves the cache to
+`files/npu_compile_cache_v2` and deletes the stale `files/npu_compile_cache` on first launch.
+
 ## Install the beta
 
 1. Download the latest beta APK from [Releases](../../releases) or from the `gallery-f6-npu`
@@ -82,8 +98,9 @@ and warns in the log.
    needed.
 3. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start
    compilation. The report in `Downloads/gallery-f6-diagnostics-*-npu-compile*.txt` must show
-   `compiler_plugins_applied=1`, 27 QNN contexts, 27 serialized context binaries and cache files;
-   `No compiler library dir set` is treated as a failure.
+   `compiler_plugins_applied=1`, 53 QNN contexts, 53 serialized context binaries and about 2 GB of
+   cache files in `files/npu_compile_cache_v2`; `No compiler library dir set` and plugin failures
+   are treated as failures.
 4. In the model settings choose the **NPU** accelerator, start a chat and test short and long
    prompts. If initialization fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
@@ -92,9 +109,9 @@ and warns in the log.
 
 ### Known risks and limitations
 
-- Beta.7 on-device NPU compile succeeded (27 QNN contexts, 27 serialized context binaries), but
-  NPU chat still needs beta.8 on-device verification together with the benchmark. If a compile
-  process dies, the next launch automatically saves a `npu-compile-aborted` report with the
+- Beta.9 fixed the KV-cache bug in Termux (53 contexts, correct answers, KV updated only at
+  position 0), but on-device NPU compile, chat and benchmark verification is still pending. If a
+  compile process dies, the next launch automatically saves a `npu-compile-aborted` report with the
   compile journal and native crash marker to `Downloads`.
 - `libf6npu_patch.so` flips the SM8635 FP16 capability byte at `+0x2d` in the pinned QNN `2.53.0`
   `libQnnHtpPrepare.so`. It is version-specific: do not update QNN without revalidating the offset
@@ -117,9 +134,9 @@ CI runs without a device and verifies:
 - `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, checks the SM8635 SRQ model
   mapping and checks that `qualcomm_hexagon_v73` accepts SM8635/SM8550 and rejects unrelated SoCs.
 - `scripts/verify_f6_apk.py` checks exact sizes/SHA-256 of the QNN V73/Prepare libraries, the
-  compiler plugin, dispatch library, patched LiteRT-LM JNI, `libf6npu_patch.so`, exported
-  interfaces, SM8635 support in the plugin, compressed native libraries and `arm64-v8a`-only
-  packaging.
+  DUS-reject patched compiler plugin (including the patched instruction at `0x5d610`), dispatch
+  library, patched LiteRT-LM JNI, `libf6npu_patch.so`, exported interfaces, SM8635 support in the
+  plugin, compressed native libraries and `arm64-v8a`-only packaging.
 - The workflow also checks `extractNativeLibs="true"`, the application ID and the APK signature.
 
 These checks catch allowlist, patching and packaging regressions; they cannot execute the Hexagon

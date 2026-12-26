@@ -109,7 +109,7 @@ fun NpuCompileSection(modelManagerViewModel: ModelManagerViewModel) {
         else MaterialTheme.colorScheme.error,
     )
     Text(
-      "Persistent cache: files/npu_compile_cache (${bytesToMb(cacheBytes)} MB)",
+      "Persistent cache: files/${NpuModelCompiler.CACHE_DIR_NAME} (${bytesToMb(cacheBytes)} MB)",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

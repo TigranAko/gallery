@@ -22,7 +22,7 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   - Adds `sm8550`, `sm8550p` and `sm8635` to the `qualcomm_hexagon_v73` device-requirement group.
 - `Android/src/gradle/libs.versions.toml`: `litertlm-android` **0.21.0**.
 - `Android/src/app/build.gradle.kts`: `jniLibs.useLegacyPackaging = true`, arm64-v8a only.
-- Native NPU stack (beta.8):
+- Native NPU stack (beta.9):
   - **LiteRT-LM** `0.21.0` JNI (`liblitertlm_jni.so`), `libLiteRt.so` from `litert-ynnpack` 2.5.0.
     The JNI is patched by `scripts/patch_f6_litertlm_jni.py`: the conditional branch at
     `0x5eb414` (`HasNvidiaDispatchLibrary`) is replaced with `NOP`, so the existing fallback
@@ -32,7 +32,15 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     runs the model on the CPU. CI verifies the source AAR SHA-256, the exact instruction before
     patching, the patched JNI SHA-256 and the NOP in the final APK.
   - **LiteRT NPU runtime Qualcomm** `2.5.0`: `libLiteRtCompilerPlugin_Qualcomm.so` (contains
-    SM8635) and `libLiteRtDispatch_Qualcomm.so`.
+    SM8635) and `libLiteRtDispatch_Qualcomm.so`. At build time
+    `scripts/patch_f6_qnn_plugin.py` patches the compiler plugin at `0x5d610` (`b.ne 0x5d724` →
+    `b 0x5d724`) so `BuildDynamicUpdateSliceOp` always rejects `DynamicUpdateSlice` and TFLite's
+    CPU kernel updates the KV cache instead. The plugin's built-in DUS lowering is Gemma2-only
+    (time axis dim 1): for Gemma3 K `[1,1,1280,256]` / V `[1,1,256,1280]` it overwrites every KV
+    position with the last token during decode (prefill fails QNN validation with `3110`).
+    Rejecting DUS works for any `.litertlm` model and yields 53 QNN contexts for Gemma3-1B SRQ.
+    CI verifies the source plugin SHA-256, the exact instruction and the patched plugin SHA-256
+    in the APK.
   - **QNN** `2.53.0`: `libQnnHtp.so`, `libQnnHtpPrepare.so` (needed for JIT compilation),
     `libQnnHtpV73Skel.so`, `libQnnHtpV73Stub.so`, `libQnnSystem.so`.
   - **`libf6npu_patch.so`** (built from `Android/src/app/src/main/cpp/f6_npu_patch.c` with
@@ -59,15 +67,18 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
 - **Settings → Compile model for this NPU**:
   - Lists downloaded and imported `.litertlm` models available on the device.
   - Initializes LiteRT-LM with `Backend.NPU(nativeLibraryDir)` and a persistent app-owned cache at
-    `files/npu_compile_cache`. This runs the Qualcomm compiler plugin (JIT) on the phone and writes
-    the compiled QNN graph to disk.
+    `files/npu_compile_cache_v2`. This runs the patched Qualcomm compiler plugin (JIT) on the phone
+    and writes the compiled QNN graph to disk. The directory is versioned because beta.8 and older
+    caches contain the broken decode graph; on first launch the stale `files/npu_compile_cache`
+    directory is deleted in the background so its ~2 GB is reclaimed.
   - NPU chat (`LlmChatModelHelper`) uses the **same** persistent cache directory, so the first chat
     start after compilation loads the cache instead of compiling again.
   - Shows elapsed time, live logcat progress and cache size; monitors free RAM/storage before
     starting; writes a full compile report to `Downloads` (reason `npu-compile` or
     `npu-compile-failed`). The report includes the `libf6npu_patch.so` load status and parsed
     NPU log signals: `compiler_plugins_applied`, QNN contexts, serialized context binaries,
-    cache hit, and `no_compiler_library_dir_set`.
+    cache hit, `no_compiler_library_dir_set`, failed ops (`could not create op`, `No constructible
+    op`) and `QnnGraph_finalize` failures.
   - `engine.initialize()` returning is not treated as success on its own: if logcat contains
     `No compiler library dir set` or the compiler plugin applied 0 plugins without QNN contexts
     or a cache hit, the compile is reported as failed because the model would run on the CPU.
@@ -101,7 +112,13 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   needed for dispatch 2.5.0.
 - For generic LiteRT-LM NPU execution, SRQ models keep the mask input and logits output FLOAT32;
   KV-cache signature I/O is INT16. Calibration uses mask values `0/-100`, not `-FLT_MAX`.
-- DUS (KV cache update) stays on CPU; 27 prefill + 26 decode = 53 QNN contexts.
+- DUS (KV cache update) is rejected by the patched plugin and stays on the TFLite CPU kernel, so
+  the KV cache is updated only at the requested position for any model layout. Verified on
+  `gemma3-1b-q8-srq-full-opt.litertlm`: 53 QNN contexts compile, plain prompt returns
+  `The capital of France is **Paris**.`, one-word prompt returns `Paris`, and numbers 1-20 are
+  listed correctly. A direct C API decode run on that cache leaves only 253/256 non-zero KV
+  elements in position 0 (the broken beta.8 cache filled all 1280 positions), with matching logits
+  argmax (138) and CPU/NPU correlation 0.926.
 - Python LiteRT-LM 0.21.0 bindings set the dispatch library dir at the wrong struct offset
   (`0x138` instead of `0x150`), so NPU compiler plugin loading falls back to CPU unless patched.
   The Android JNI 0.21.0 has a different bug: `nativeCreateEngine` sets only the dispatch library
@@ -132,17 +149,21 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
 
 ## Test on the device
 
-1. Install the beta.8 APK (versionCode 59) and open **Edge Gallery**.
+1. Install the beta.9 APK (versionCode 60) and open **Edge Gallery**. On first launch the old
+   beta.8 cache (`files/npu_compile_cache`, ~2 GB) is deleted automatically; the new cache lives
+   in `files/npu_compile_cache_v2`.
 2. Stop `llama-server` / `~/start_npu.sh` and close other heavy apps.
-3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist now points to
+3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist points to
    `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
    `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` is incompatible and can be deleted.
 4. Open **Settings → Compile model for this NPU**, select `Gemma3-1B-IT NPU` and start compilation.
-   Watch progress/logcat; after success check `Downloads` for the compile report
+   Expected: `qnn_contexts_created=53`, `serialized_context_bins=53`, `compiler_plugins_applied=1`
+   and a cache file of about 2.0 GB. Check `Downloads` for the compile report
    (`gallery-f6-diagnostics-*-npu-compile*.txt`).
 5. In the model settings choose the **NPU** accelerator, start a chat and test short and long
    prompts. The chat report should show `f6_patch=loaded+options_shim`, no
-   `Failed to find Qualcomm options in LiteRtOptions`, and successful NPU graph execution. If
+   `Failed to find Qualcomm options in LiteRtOptions`, and successful NPU graph execution; plain
+   `What is the capital of France?` should answer Paris sensibly (not the beta.8 gibberish). If
    inference fails, use **Settings → Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
 6. Run the benchmark on NPU and check that `~/start_npu.sh` still starts and responds on
@@ -257,4 +278,25 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
     `6527c58a03e3da04edfcbd224393326abd108c095dc286aaf4167293317cb021`, copied to
     `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.8.apk`.
   - Published as pre-release `v1.0.23-f6-npu-beta.8` with the APK asset.
-  - On-device verification of NPU chat and benchmark: **pending**.
+  - On-device beta.8 verification
+    (`gallery-f6-diagnostics-20261225-*-npu-compile.txt`): options shim active
+    (`f6_patch=loaded+options_shim`), NPU chat ran without the Qualcomm options error, and compile
+    produced 27 QNN contexts (one decode partition with the DUS bug + 26 prefill partitions).
+    However NPU chat output was incoherent (e.g. `The capital of course to answer is the capital
+    of France has a...`). Comparing NPU vs CPU decode KV caches proved all 26 K/V caches were
+    filled across all 1280 positions on NPU instead of only position 0; CPU-scoring showed
+    `Paris` -12.1364 vs `London` -17.6995 on CPU and -13.2949 vs -16.1876 on NPU.
+- Beta.9 (versionCode 60):
+  - Builds `libLiteRtCompilerPlugin_Qualcomm.so` with `scripts/patch_f6_qnn_plugin.py`: the
+    plugin's Gemma2-only `DynamicUpdateSlice` lowering is rejected at `0x5d610`, keeping KV-cache
+    updates on the TFLite CPU kernel for any `.litertlm` model. Termux validation with the patched
+    plugin compiled `gemma3-1b-q8-srq-full-opt.litertlm` into 53 QNN contexts (2,010,186,176-byte
+    cache), answered France/one-word/numbers prompts correctly, and direct decode showed only
+    253/256 non-zero KV elements in position 0 with argmax 138 matching CPU.
+  - Moves the persistent NPU cache to `files/npu_compile_cache_v2` and automatically deletes the
+    stale beta.8 `files/npu_compile_cache` (~2 GB) on first launch so the broken 27-context decode
+    graph cannot be reused.
+  - Compile diagnostics additionally parse failed ops (`could not create op`, `No constructible
+    op`) and non-zero `QnnGraph_finalize done. status`, reporting a plugin failure instead of a
+    false CPU fallback success.
+  - CI build/release status: see the latest `Build Android APK` run on `f6-npu`.

@@ -8,6 +8,7 @@ on:
       - "Android/**"
       - "model_allowlists/**"
       - "scripts/patch_f6_litertlm_jni.py"
+      - "scripts/patch_f6_qnn_plugin.py"
       - "scripts/verify_f6_apk.py"
       - ".github/workflows/build_android.yaml"
 
@@ -82,6 +83,10 @@ jobs:
             'jni/arm64-v8a/libQnnHtpV73Stub.so' \
             'jni/arm64-v8a/libQnnSystem.so' \
             -d app/src/main/jniLibs/arm64-v8a/
+          # Keep DynamicUpdateSlice on the TFLite CPU kernel: the plugin 2.5.0
+          # Gemma2-only lowering corrupts the Gemma3 KV cache on SM8635.
+          python3 ../../scripts/patch_f6_qnn_plugin.py \
+            app/src/main/jniLibs/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so
           # liblitertlm_jni.so (LiteRT-LM 0.21.0) is patched below; libLiteRt.so and
           # the GPU accelerator are supplied transitively by the litertlm AAR.
           ls -l app/src/main/jniLibs/arm64-v8a/

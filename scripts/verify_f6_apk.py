@@ -5,10 +5,11 @@
 
 This validates the things that a misconfigured Gradle workflow usually breaks:
 the QNN V73 runtime (including the Prepare library used for on-device JIT
-compilation), the LiteRT 2.5.0 Qualcomm compiler plugin and dispatch library,
-the LiteRT-LM 0.21.0 JNI, the SM8635 FP16-capability patch helper,
-compressed native libs (so Android extracts them to nativeLibraryDir) and an
-arm64-only APK.
+compilation), the LiteRT 2.5.0 Qualcomm compiler plugin (patched by
+scripts/patch_f6_qnn_plugin.py to keep DynamicUpdateSlice on the CPU) and
+dispatch library, the LiteRT-LM 0.21.0 JNI, the SM8635 FP16-capability patch
+helper, compressed native libs (so Android extracts them to nativeLibraryDir)
+and an arm64-only APK.
 """
 
 from __future__ import annotations
@@ -23,6 +24,11 @@ import zipfile
 LITERTLM_JNI_PATCH_OFFSET = 0x5EB414
 LITERTLM_JNI_NOP = bytes.fromhex("1f2003d5")
 
+# libLiteRtCompilerPlugin_Qualcomm.so is patched by scripts/patch_f6_qnn_plugin.py:
+# 0x5d610 b.ne -> b so DynamicUpdateSlice always takes the CPU fallback path.
+QNN_PLUGIN_DUS_PATCH_OFFSET = 0x5D610
+QNN_PLUGIN_DUS_PATCH = bytes.fromhex("45000014")  # b 0x5d724
+
 # path -> (size, sha256) for the F6 native stack:
 #   litert-npu-runtime-qualcomm 2.5.0 (Maven, pinned in the workflow)
 #   qnn-runtime 2.53.0 (Maven Central, pinned in the workflow)
@@ -31,7 +37,7 @@ LITERTLM_JNI_NOP = bytes.fromhex("1f2003d5")
 EXPECTED_LIBS = {
     "lib/arm64-v8a/libLiteRtCompilerPlugin_Qualcomm.so": (
         969_880,
-        "bf201f63d202f0a162ea4e8526691b18b67f7e1b657cdb33215925bd2d5b5b98",
+        "cfed95f0700a948d7c5b059548258d04fd37f969830413960323dd8be5bd47d0",
     ),
     "lib/arm64-v8a/libLiteRtDispatch_Qualcomm.so": (
         494_744,
@@ -139,7 +145,20 @@ def main() -> None:
             fail("compiler plugin does not export LiteRtCompilerPluginQueryInterface")
         if b"SM8635" not in plugin:
             fail("compiler plugin does not contain SM8635 support")
-        print("  ok compiler plugin exposes the interface and supports SM8635")
+        patch_insn = plugin[
+            QNN_PLUGIN_DUS_PATCH_OFFSET : QNN_PLUGIN_DUS_PATCH_OFFSET
+            + len(QNN_PLUGIN_DUS_PATCH)
+        ]
+        if patch_insn != QNN_PLUGIN_DUS_PATCH:
+            fail(
+                "compiler plugin is not patched to reject DynamicUpdateSlice at "
+                f"0x{QNN_PLUGIN_DUS_PATCH_OFFSET:x}: found {patch_insn.hex()}, "
+                f"expected {QNN_PLUGIN_DUS_PATCH.hex()}"
+            )
+        print(
+            "  ok compiler plugin exposes the interface, supports SM8635 and "
+            "has the DUS-reject patch"
+        )
 
         jni = apk.read("lib/arm64-v8a/liblitertlm_jni.so")
         if b"Setting compiler plugin library path" not in jni:

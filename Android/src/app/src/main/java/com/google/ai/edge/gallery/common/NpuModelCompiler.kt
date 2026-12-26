@@ -51,6 +51,11 @@ object NpuModelCompiler {
   const val LITERTLM_VERSION = "0.21.0"
   const val NPU_RUNTIME_VERSION = "2.5.0"
   const val QNN_VERSION = "2.53.0"
+  // Bumped when the compiler plugin behavior changes. Beta.8 and older compiled
+  // DynamicUpdateSlice into the decode graph (corrupting the Gemma3 KV cache), so
+  // their cache must not be reused by the DUS-rejecting plugin in beta.9+.
+  const val CACHE_DIR_NAME = "npu_compile_cache_v2"
+  private const val LEGACY_CACHE_DIR_NAME = "npu_compile_cache"
   private const val PROGRESS_INTERVAL_MS = 1500L
   private const val JOURNAL_INTERVAL_MS = 5000L
   private const val MIN_FREE_DISK_BYTES = 1L shl 30
@@ -58,6 +63,11 @@ object NpuModelCompiler {
   private const val MAX_EVIDENCE_LINES = 160
   private val PLUGIN_APPLIED_COUNT =
     Regex("(\\d+) compiler plugins were applied successfully")
+  private val COULD_NOT_CREATE_OP = Regex("could not create op:\\s*(\\S+)")
+  private val NO_CONSTRUCTIBLE_OP =
+    Regex("No constructible op for\\s+0x[0-9a-fA-F]+\\s+'([^']+)'")
+  private val QNN_FINALIZE_STATUS =
+    Regex("QnnGraph_finalize done\\. status (0x[0-9a-fA-F]+)")
   private val LOGCAT_PREFIX =
     Regex("^\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d+\\s+\\d+\\s+\\d+\\s+[VDIWEF]\\s+[^:]+:\\s*")
 
@@ -99,9 +109,25 @@ object NpuModelCompiler {
 
   /** Persistent, app-owned directory shared by NPU compilation and chat initialization. */
   fun cacheDir(context: Context): File =
-    File(context.applicationContext.filesDir, "npu_compile_cache").apply { mkdirs() }
+    File(context.applicationContext.filesDir, CACHE_DIR_NAME).apply { mkdirs() }
 
   fun cacheSizeBytes(context: Context): Long = cacheFiles(cacheDir(context)).sumOf { it.length() }
+
+  /**
+   * Deletes the beta.8 and older NPU cache produced by the unpatched compiler plugin. That cache
+   * contains a decode graph with a Gemma2-only DynamicUpdateSlice lowering that overwrites the
+   * whole KV cache. Safe to call repeatedly; meant for a background thread.
+   */
+  fun cleanupLegacyCache(context: Context) {
+    val legacy = File(context.applicationContext.filesDir, LEGACY_CACHE_DIR_NAME)
+    if (!legacy.exists()) return
+    val bytes = cacheFiles(legacy).sumOf { it.length() }
+    if (legacy.deleteRecursively()) {
+      Log.i(TAG, "Removed legacy NPU cache ${legacy.absolutePath} (${mb(bytes)} MB)")
+    } else {
+      Log.w(TAG, "Failed to remove legacy NPU cache ${legacy.absolutePath}")
+    }
+  }
 
   /** Starts compiling [target] on the NPU. Returns false if a compilation is already running. */
   fun start(context: Context, target: CompileTarget): Boolean {
@@ -295,6 +321,11 @@ object NpuModelCompiler {
       private set
     var npuAcceleratorMissing = 0
       private set
+    var pluginFailed = false
+      private set
+    var qnnFinalizeFailure = ""
+      private set
+    val failedOps = LinkedHashSet<String>()
     private val evidence = ArrayList<String>()
     private val seenEvidence = HashSet<String>()
 
@@ -319,7 +350,27 @@ object NpuModelCompiler {
           val count =
             PLUGIN_APPLIED_COUNT.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
           if (count > pluginsApplied) pluginsApplied = count
+          if (count == 0) pluginFailed = true
           addEvidence(line)
+        }
+        if (lower.contains("plugin errs:") || lower.contains("a compiler plugin failed")) {
+          pluginFailed = true
+          addEvidence(line)
+        }
+        if (line.contains("No constructible op for")) {
+          NO_CONSTRUCTIBLE_OP.find(line)?.groupValues?.getOrNull(1)?.let { failedOps.add(it) }
+          addEvidence(line)
+        }
+        if (line.contains("could not create op:")) {
+          COULD_NOT_CREATE_OP.find(line)?.groupValues?.getOrNull(1)?.let { failedOps.add(it) }
+          addEvidence(line)
+        }
+        if (line.contains("QnnGraph_finalize done. status")) {
+          val status = QNN_FINALIZE_STATUS.find(line)?.groupValues?.getOrNull(1).orEmpty()
+          if (status.isNotEmpty() && status != "0x0") {
+            qnnFinalizeFailure = status
+            addEvidence(line)
+          }
         }
         if (line.contains("Creating new QNN context")) {
           qnnContexts += 1
@@ -357,7 +408,8 @@ object NpuModelCompiler {
 
     fun compact(): String =
       "noCompilerDir=$noCompilerDir pluginAttempted=$pluginAttempted " +
-        "pluginLoaded=$pluginLoaded pluginsApplied=$pluginsApplied " +
+        "pluginLoaded=$pluginLoaded pluginFailed=$pluginFailed pluginsApplied=$pluginsApplied " +
+        "failedOps=${failedOps.size} qnnFinalize=${qnnFinalizeFailure.ifEmpty { "none" }} " +
         "qnnContexts=$qnnContexts contextBins=$serializedContextBins " +
         "jitReserialized=$jitReserialized cachedModelHit=$cachedModelHit " +
         "prefillDetected=$prefillDetected npuEnvMisses=$npuAcceleratorMissing"
@@ -367,6 +419,11 @@ object NpuModelCompiler {
         appendLine("== NPU log signals ==")
         appendLine("no_compiler_library_dir_set=$noCompilerDir")
         appendLine("plugin_load_attempted=$pluginAttempted plugin_loaded=$pluginLoaded")
+        appendLine(
+          "compiler_plugin_failed=$pluginFailed failed_ops=" +
+            failedOps.joinToString(prefix = "[", postfix = "]")
+        )
+        appendLine("qnn_finalize_failure=" + qnnFinalizeFailure.ifEmpty { "none" })
         appendLine("compiler_plugins_applied=$pluginsApplied")
         appendLine(
           "qnn_contexts_created=$qnnContexts serialized_context_bins=$serializedContextBins"
@@ -423,6 +480,27 @@ object NpuModelCompiler {
         false,
         "NPU compiler plugin was not invoked: LiteRT reported 'No compiler library dir set', " +
           "so the model was not JIT-compiled for the NPU and would run on the CPU.",
+      )
+    }
+    if (
+      !signals.cachedModelHit &&
+        signals.pluginsApplied == 0 &&
+        !qnnLoaded &&
+        (signals.pluginFailed || signals.npuAcceleratorMissing > 0)
+    ) {
+      val details = buildList {
+        if (signals.failedOps.isNotEmpty()) {
+          add("failed op: " + signals.failedOps.take(3).joinToString(", "))
+        }
+        if (signals.qnnFinalizeFailure.isNotEmpty()) {
+          add("QnnGraph_finalize status " + signals.qnnFinalizeFailure)
+        }
+      }
+      val suffix = if (details.isEmpty()) "" else " (" + details.joinToString("; ") + ")"
+      return CompileOutcome(
+        false,
+        "NPU compiler plugin failed$suffix; LiteRT fell back to the CPU without creating " +
+          "QNN contexts or cache files.",
       )
     }
     if (

@@ -19,6 +19,7 @@ package com.google.ai.edge.gallery
 import android.app.Application
 import android.os.Process
 import com.google.ai.edge.gallery.common.NpuDiagnostics
+import com.google.ai.edge.gallery.common.NpuModelCompiler
 import com.google.ai.edge.gallery.data.DataStoreRepository
 import com.google.ai.edge.gallery.notifications.NotificationScheduleManager
 import com.google.ai.edge.gallery.services.tts.TtsMemoryTrimCallbacks
@@ -44,6 +45,10 @@ class GalleryApplication : Application() {
     super.onCreate()
     // Keep a continuous, app-local logcat capture for NPU diagnostics and crash triage.
     NpuDiagnostics.startCapture(this)
+    // Drop the stale beta.8 NPU cache in the background; the new cache directory is versioned.
+    Thread({ NpuModelCompiler.cleanupLegacyCache(applicationContext) }, "gallery-npu-cache-cleanup")
+      .apply { isDaemon = true }
+      .start()
     registerComponentCallbacks(ttsMemoryTrimCallbacks)
     // Initialize the notification schedule manager to load the scheduled notifications from the
     // disk.
