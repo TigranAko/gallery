@@ -65,20 +65,30 @@ jobs:
       - name: Configure LiteRT
         run: |
           set -euo pipefail
-          cmake -S litert-src/litert -B build -G "Unix Makefiles" \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DCMAKE_SYSTEM_NAME=Android \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=26 \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DLITERT_ENABLE_GPU=OFF \
-            -DTFLITE_ENABLE_GPU=OFF \
-            -DLITERT_ENABLE_ALL_VENDORS=OFF \
-            -DLITERT_ENABLE_QUALCOMM=ON \
-            -DLITERT_AUTO_BUILD_TFLITE=ON \
-            -DTFLITE_ENABLE_XNNPACK=OFF \
-            -DQAIRT_HEADERS_DIR="$QAIRT_HEADERS_DIR" \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          for attempt in 1 2 3 4 5; do
+            echo "CMake configure attempt $attempt"
+            if cmake -S litert-src/litert -B build -G "Unix Makefiles" \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+              -DCMAKE_SYSTEM_NAME=Android \
+              -DANDROID_ABI=arm64-v8a \
+              -DANDROID_PLATFORM=26 \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DLITERT_ENABLE_GPU=OFF \
+              -DTFLITE_ENABLE_GPU=OFF \
+              -DLITERT_ENABLE_ALL_VENDORS=OFF \
+              -DLITERT_ENABLE_QUALCOMM=ON \
+              -DLITERT_AUTO_BUILD_TFLITE=ON \
+              -DTFLITE_ENABLE_XNNPACK=OFF \
+              -DQAIRT_HEADERS_DIR="$QAIRT_HEADERS_DIR" \
+              -DCMAKE_POLICY_VERSION_MINIMUM=3.5; then
+              break
+            fi
+            if [ "$attempt" = "5" ]; then
+              echo "Configure failed after retries"
+              exit 1
+            fi
+            sleep 10
+          done
 
       - name: Build qnn_compiler_plugin
         run: |
