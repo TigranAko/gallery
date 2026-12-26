@@ -49,6 +49,16 @@ jobs:
             litert-src/litert/vendors/qualcomm/core/builders/dynamic_update_slice_op_builder.cc
           grep -q "QNN_OP_SCATTER_ELEMENTS" \
             litert-src/litert/vendors/qualcomm/core/builders/dynamic_update_slice_op_builder.cc
+          # The auxiliary IR headers from the 2.51 mirror lack the 2.53
+          # TARGET_BACKEND custom config. The IR backend is only used for DLC
+          # export (not NPU compilation), so keep its serialization config only.
+          python3 - <<'PY'
+          p = "litert-src/litert/vendors/qualcomm/core/backends/ir_backend.cc"
+          s = open(p).read()
+          old = "#if (QNN_API_VERSION_MAJOR > 2) || \\\n    (QNN_API_VERSION_MAJOR == 2 && QNN_API_VERSION_MINOR >= 42)"
+          assert old in s, "IR backend guard not found"
+          open(p, "w").write(s.replace(old, "#if 0  // QAIRT 2.51 IR headers lack targetBackendOption"))
+          PY
 
       - name: Locate Android NDK
         run: |
