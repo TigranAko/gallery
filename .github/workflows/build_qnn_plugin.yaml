@@ -88,7 +88,7 @@ jobs:
               -DLITERT_ENABLE_ALL_VENDORS=OFF \
               -DLITERT_ENABLE_QUALCOMM=ON \
               -DLITERT_AUTO_BUILD_TFLITE=ON \
-              -DTFLITE_ENABLE_XNNPACK=OFF \
+              -DTFLITE_ENABLE_XNNPACK=ON \
               -DQAIRT_HEADERS_DIR="$QAIRT_HEADERS_DIR" \
               -DCMAKE_POLICY_VERSION_MINIMUM=3.5; then
               break
