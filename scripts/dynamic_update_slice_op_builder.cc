@@ -21,7 +21,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <numeric>
+#include <string>
 #include <vector>
 
 #include "litert/vendors/qualcomm/core/builders/op_builder.h"
@@ -39,6 +41,26 @@ constexpr int kInputIdx = 0;
 constexpr int kUpdateIdx = 1;
 constexpr int kIndicesIdx = 2;
 constexpr int kOutputIdx = 0;
+
+std::string FormatDims(const std::vector<std::uint32_t>& dims) {
+  std::string out = "[";
+  for (std::size_t i = 0; i < dims.size(); ++i) {
+    if (i > 0) out += ",";
+    out += std::to_string(dims[i]);
+  }
+  out += "]";
+  return out;
+}
+
+void LogDimsError(const char* message,
+                  const std::vector<std::uint32_t>& operand_dims,
+                  const std::vector<std::uint32_t>& update_dims) {
+  char buf[512];
+  std::snprintf(buf, sizeof(buf), "%s operand=%s update=%s", message,
+                FormatDims(operand_dims).c_str(),
+                FormatDims(update_dims).c_str());
+  QNN_LOG_ERROR("%s", buf);
+}
 }  // namespace
 
 std::vector<OpWrapper> BuildDynamicUpdateSliceOp(
@@ -79,25 +101,25 @@ std::vector<OpWrapper> BuildDynamicUpdateSliceOp(
       continue;
     }
     if (target_axis != -1) {
-      QNN_LOG_ERROR(
-          "%s",
+      LogDimsError(
           "DynamicUpdateSlice only supports a single differing axis between "
-          "operand and update.");
+          "operand and update.",
+          input_dims, update_dims);
       return {};
     }
     if (update_dims[i] > input_dims[i]) {
-      QNN_LOG_ERROR(
-          "%s",
-          "DynamicUpdateSlice update dimension exceeds operand dimension.");
+      LogDimsError(
+          "DynamicUpdateSlice update dimension exceeds operand dimension.",
+          input_dims, update_dims);
       return {};
     }
     target_axis = static_cast<int>(i);
   }
   if (target_axis == -1) {
-    QNN_LOG_ERROR(
-        "%s",
+    LogDimsError(
         "DynamicUpdateSlice requires operand and update to differ on one "
-        "axis.");
+        "axis.",
+        input_dims, update_dims);
     return {};
   }
 

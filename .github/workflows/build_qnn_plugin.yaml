@@ -58,6 +58,15 @@ jobs:
           old = "#if (QNN_API_VERSION_MAJOR > 2) || \\\n    (QNN_API_VERSION_MAJOR == 2 && QNN_API_VERSION_MINOR >= 42)"
           assert old in s, "IR backend guard not found"
           open(p, "w").write(s.replace(old, "#if 0  // QAIRT 2.51 IR headers lack targetBackendOption"))
+
+          # QNN HTP V73 rejects q::QNN_RmsNorm (TCM property lookup). Rename
+          # the composite marker so the plugin leaves odml.rms_norm unselected
+          # and the generic partitioner inlines its primitive decomposition.
+          q = "litert-src/litert/compiler/cc/litert_op_options.h"
+          t = open(q).read()
+          old_rms = 'static constexpr absl::string_view kRmsNorm = "odml.rms_norm";'
+          assert old_rms in t, "kRmsNorm marker not found"
+          open(q, "w").write(t.replace(old_rms, 'static constexpr absl::string_view kRmsNorm = "odml.rms_norx";'))
           PY
 
       - name: Locate Android NDK
