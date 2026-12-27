@@ -206,17 +206,56 @@ std::vector<OpWrapper> BuildDynamicUpdateSliceOp(
       QNN_DATATYPE_INT_32, QuantizeParamsWrapperVariant{}, update_dims);
   broadcast_op.AddOutputTensor(indices_full);
 
-  // ScatterElements(data=operand, indices, updates=update, axis, NONE)
-  OpWrapper& scatter_op = CreateOpWrapper(res, QNN_OP_SCATTER_ELEMENTS);
-  scatter_op.AddInputTensor(input_tensor);
-  scatter_op.AddInputTensor(indices_full);
-  scatter_op.AddInputTensor(update_tensor);
-  scatter_op.AddOutputTensor(output_tensor);
-  scatter_op.AddScalarParam<std::uint32_t>(QNN_OP_SCATTER_ELEMENTS_PARAM_AXIS,
-                                           static_cast<std::uint32_t>(target_axis));
-  scatter_op.AddScalarParam<std::uint32_t>(
-      QNN_OP_SCATTER_ELEMENTS_PARAM_REDUCTION,
-      QNN_OP_SCATTER_ELEMENTS_REDUCTION_NONE);
+  // QNN HTP on V73 only provides a working ScatterElements candidate for
+  // FLOAT_16 data/updates; the FLOAT_32 candidate declines at prepare time
+  // (0x3ea / "No constructible op for q::ScatterElements_opt").  Cast F32
+  // data/updates to F16 around the scatter and cast the result back so the
+  // op keeps TFLite semantics for any floating-point KV cache layout.
+  const bool needs_f16_cast =
+      !input_tensor.IsQuant() && !update_tensor.IsQuant() &&
+      input_tensor.GetDataType() == QNN_DATATYPE_FLOAT_32 &&
+      update_tensor.GetDataType() == QNN_DATATYPE_FLOAT_32;
+
+  auto add_scatter = [&](TensorWrapper& data, TensorWrapper& updates,
+                         TensorWrapper& out) {
+    OpWrapper& scatter_op = CreateOpWrapper(res, QNN_OP_SCATTER_ELEMENTS);
+    scatter_op.AddInputTensor(data);
+    scatter_op.AddInputTensor(indices_full);
+    scatter_op.AddInputTensor(updates);
+    scatter_op.AddOutputTensor(out);
+    scatter_op.AddScalarParam<std::uint32_t>(
+        QNN_OP_SCATTER_ELEMENTS_PARAM_AXIS,
+        static_cast<std::uint32_t>(target_axis));
+    scatter_op.AddScalarParam<std::uint32_t>(
+        QNN_OP_SCATTER_ELEMENTS_PARAM_REDUCTION,
+        QNN_OP_SCATTER_ELEMENTS_REDUCTION_NONE);
+  };
+
+  if (needs_f16_cast) {
+    const std::vector<std::uint32_t> output_dims =
+        output_tensor.GetDimensions();
+    TensorWrapper& data_f16 = tensor_pool.CreateNativeTensor(
+        QNN_DATATYPE_FLOAT_16, QuantizeParamsWrapperVariant{}, input_dims);
+    TensorWrapper& update_f16 = tensor_pool.CreateNativeTensor(
+        QNN_DATATYPE_FLOAT_16, QuantizeParamsWrapperVariant{}, update_dims);
+    TensorWrapper& output_f16 = tensor_pool.CreateNativeTensor(
+        QNN_DATATYPE_FLOAT_16, QuantizeParamsWrapperVariant{}, output_dims);
+
+    OpWrapper& cast_data = CreateOpWrapper(res, QNN_OP_CAST);
+    cast_data.AddInputTensor(input_tensor);
+    cast_data.AddOutputTensor(data_f16);
+    OpWrapper& cast_update = CreateOpWrapper(res, QNN_OP_CAST);
+    cast_update.AddInputTensor(update_tensor);
+    cast_update.AddOutputTensor(update_f16);
+
+    add_scatter(data_f16, update_f16, output_f16);
+
+    OpWrapper& cast_output = CreateOpWrapper(res, QNN_OP_CAST);
+    cast_output.AddInputTensor(output_f16);
+    cast_output.AddOutputTensor(output_tensor);
+  } else {
+    add_scatter(input_tensor, update_tensor, output_tensor);
+  }
   return res;
 }
 

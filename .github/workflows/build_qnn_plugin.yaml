@@ -49,6 +49,8 @@ jobs:
             litert-src/litert/vendors/qualcomm/core/builders/dynamic_update_slice_op_builder.cc
           grep -q "QNN_OP_SCATTER_ELEMENTS" \
             litert-src/litert/vendors/qualcomm/core/builders/dynamic_update_slice_op_builder.cc
+          grep -q "QNN_OP_CAST" \
+            litert-src/litert/vendors/qualcomm/core/builders/dynamic_update_slice_op_builder.cc
           cp scripts/cumsum_op_builder.cc \
             litert-src/litert/vendors/qualcomm/core/builders/cumsum_op_builder.cc
           grep -q "CreateMatmulOp" \
