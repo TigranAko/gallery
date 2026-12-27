@@ -89,8 +89,10 @@ std::vector<OpWrapper> BuildDynamicUpdateSliceOp(
     return {};
   }
 
-  const std::vector<std::uint32_t>& input_dims = input_tensor.GetDimensions();
-  const std::vector<std::uint32_t>& update_dims =
+  // Copy the dimension vectors: creating intermediate tensors below appends
+  // to the TensorPool and must not leave us holding dangling references.
+  const std::vector<std::uint32_t> input_dims = input_tensor.GetDimensions();
+  const std::vector<std::uint32_t> update_dims =
       update_tensor.GetDimensions();
   const std::size_t rank = input_dims.size();
 
@@ -116,11 +118,30 @@ std::vector<OpWrapper> BuildDynamicUpdateSliceOp(
     target_axis = static_cast<int>(i);
   }
   if (target_axis == -1) {
-    LogDimsError(
-        "DynamicUpdateSlice requires operand and update to differ on one "
-        "axis.",
-        input_dims, update_dims);
-    return {};
+    // With equal operand/update shapes the slice covers the whole operand, so
+    // TFLite semantics require start_indices to be zero and the result is
+    // simply the update tensor.  This occurs when max_num_tokens equals the
+    // prefill_1024 length.  Emit an explicit copy (add scalar zero) so the
+    // output remains a distinct, materialized tensor.
+    if (!update_tensor.IsQuant() && !input_tensor.IsQuant()) {
+      const Qnn_DataType_t dtype = update_tensor.GetDataType();
+      const std::size_t elem_size = GetDataTypeSize(dtype);
+      if (elem_size > 0) {
+        std::vector<std::uint8_t> zero_data(elem_size, 0);
+        TensorWrapper& zero_tensor = tensor_pool.CreateStaticTensor(
+            dtype, QuantizeParamsWrapperVariant{}, {1},
+            static_cast<std::uint32_t>(zero_data.size()), zero_data.data());
+        OpWrapper& copy_op = CreateOpWrapper(res, QNN_OP_ELEMENT_WISE_ADD);
+        copy_op.AddInputTensor(zero_tensor);
+        copy_op.AddInputTensor(update_tensor);
+        copy_op.AddOutputTensor(output_tensor);
+        return res;
+      }
+    }
+    OpWrapper& copy_op = CreateOpWrapper(res, QNN_OP_RESHAPE);
+    copy_op.AddInputTensor(update_tensor);
+    copy_op.AddOutputTensor(output_tensor);
+    return res;
   }
 
   const std::uint32_t extent = update_dims[target_axis];
