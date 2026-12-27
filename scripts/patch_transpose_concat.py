@@ -24,16 +24,18 @@ HELPER = r"""
 // PlainFloat_TCM inputs to an internal q::Concat (prepare failure 0x3ea).
 void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
                                 ::qnn::TensorPool& tensor_pool) {
-  auto is_op_type = [](const ::qnn::OpWrapper& op, const char* type) {
-    const char* name = op.GetTypeName();
-    return name != nullptr && std::string_view(name) == type;
+  auto is_concat = [](const ::qnn::OpWrapper& op) {
+    return op.IsOpCode(::qnn::QnnOpCode::kConcat);
+  };
+  auto is_transpose = [](const ::qnn::OpWrapper& op) {
+    return op.IsOpCode(::qnn::QnnOpCode::kTranspose);
   };
 
   for (bool changed = true; changed;) {
     changed = false;
     for (std::size_t concat_idx = 0; concat_idx < ops.size(); ++concat_idx) {
       ::qnn::OpWrapper& concat = ops[concat_idx];
-      if (!is_op_type(concat, QNN_OP_CONCAT)) {
+      if (!is_concat(concat)) {
         continue;
       }
       if (concat.GetInputCount() < 2 || concat.GetOutputCount() != 1) {
@@ -55,7 +57,7 @@ void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
             continue;
           }
           ++consumer_count;
-          if (is_op_type(consumer, QNN_OP_TRANSPOSE)) {
+          if (is_transpose(consumer)) {
             transpose_idx = oi;
           }
         }
@@ -116,6 +118,17 @@ void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
       }
       if (!valid_perm) {
         continue;
+      }
+      // Transpose perm p maps output dim j to input dim p[j], so a Concat
+      // axis a in input space becomes axis inverse_perm[a] in output space.
+      std::vector<std::uint32_t> inverse_perm(rank, 0);
+      for (std::size_t j = 0; j < rank; ++j) {
+        inverse_perm[perm[j]] = static_cast<std::uint32_t>(j);
+      }
+      const ::qnn::TensorWrapper* op_perm = &perm_tensor;
+      if (perm_data_type != QNN_DATATYPE_UINT_32) {
+        op_perm = &tensor_pool.CloneStaticTensorFrom(
+            perm_tensor, QNN_DATATYPE_UINT_32);
       }
 
       Qnn_Param_t axis_param;
@@ -201,17 +214,18 @@ void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
             tensor_pool.CloneNativeTensorFrom(input, transposed_dims);
         transposed_inputs.emplace_back(std::cref(transposed_input));
         replacement.emplace_back(
-            ::qnn::CreateTransposeOp(input, transposed_input, perm_tensor));
+            ::qnn::CreateTransposeOp(input, transposed_input, *op_perm));
       }
+      const std::uint32_t new_axis = inverse_perm[axis];
       replacement.emplace_back(::qnn::CreateConcatenationOp(
-          transposed_inputs, transpose_out, perm[axis]));
+          transposed_inputs, transpose_out, new_axis));
 
       LITERT_LOG(LITERT_INFO,
                  "CommuteTransposeOverConcat: rewrote '%s' + '%s' (%zu "
                  "inputs, rank %zu, concat axis %u -> %u)",
                  std::string(concat.GetName()).c_str(),
                  std::string(transpose.GetName()).c_str(),
-                 transposed_inputs.size(), rank, axis, perm[axis]);
+                 transposed_inputs.size(), rank, axis, new_axis);
 
       std::vector<::qnn::OpWrapper> rebuilt;
       rebuilt.reserve(ops.size() - 2 + replacement.size());
