@@ -250,6 +250,102 @@ void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
     }
   }
 }
+
+// Replace a Concat whose inputs are all the same tensor by a broadcasting
+// ElementWiseAdd with a zero tensor.  When the input extent along the concat
+// axis is 1 and the output extent equals the number of inputs, the concatenated
+// output is exactly a broadcast of that tensor along the axis.  On V73 the
+// graph tiler splits large mask Concat ops into TCM/DDR tiles and prepare
+// rejects the outer q::Concat when those tiles mix memory types (0x3ea); a
+// broadcast add over a tiny static zero avoids the tiled Concat entirely.
+void LowerDuplicateConcat(std::vector<::qnn::OpWrapper>& ops,
+                          ::qnn::TensorPool& tensor_pool) {
+  for (std::size_t i = 0; i < ops.size(); ++i) {
+    ::qnn::OpWrapper& op = ops[i];
+    if (!op.IsOpCode(::qnn::QnnOpCode::kConcat)) {
+      continue;
+    }
+    const std::size_t input_count = op.GetInputCount();
+    if (input_count < 2) {
+      continue;
+    }
+    const Qnn_OpConfig_t op_config = op.GetOpConfig();
+    if (op_config.v1.numOfOutputs != 1) {
+      continue;
+    }
+    const ::qnn::TensorWrapper& input = op.GetInputTensor(0);
+    bool all_same = true;
+    for (std::size_t j = 1; j < input_count; ++j) {
+      if (&op.GetInputTensor(j) != &input) {
+        all_same = false;
+        break;
+      }
+    }
+    if (!all_same || !input.IsF32() || input.IsQuant()) {
+      continue;
+    }
+    const ::qnn::TensorWrapper& output = op.GetOutputTensor(0);
+    if (!output.IsF32() || output.IsQuant()) {
+      continue;
+    }
+    const auto& in_dims = input.GetDimensions();
+    const auto& out_dims = output.GetDimensions();
+    if (in_dims.empty() || in_dims.size() != out_dims.size()) {
+      continue;
+    }
+    const auto axis_scalar = op.GetScalarParam(0);
+    if (!axis_scalar.has_value()) {
+      continue;
+    }
+    Qnn_Param_t axis_param;
+    axis_scalar->CloneTo(axis_param);
+    if (axis_param.paramType != QNN_PARAMTYPE_SCALAR) {
+      continue;
+    }
+    std::uint32_t axis = 0;
+    if (axis_param.scalarParam.dataType == QNN_DATATYPE_UINT_32) {
+      axis = axis_param.scalarParam.uint32Value;
+    } else if (axis_param.scalarParam.dataType == QNN_DATATYPE_INT_32) {
+      const std::int32_t signed_axis = axis_param.scalarParam.int32Value;
+      if (signed_axis < 0) {
+        continue;
+      }
+      axis = static_cast<std::uint32_t>(signed_axis);
+    } else {
+      continue;
+    }
+    const std::size_t rank = in_dims.size();
+    if (axis >= rank || in_dims[axis] != 1 ||
+        out_dims[axis] != input_count) {
+      continue;
+    }
+    bool dims_ok = true;
+    for (std::size_t d = 0; d < rank; ++d) {
+      if (d != axis && in_dims[d] != out_dims[d]) {
+        dims_ok = false;
+        break;
+      }
+    }
+    if (!dims_ok) {
+      continue;
+    }
+    std::vector<std::uint32_t> static_dims(rank, 1);
+    static_dims[axis] = out_dims[axis];
+    ::qnn::TensorWrapper* zero = tensor_pool.CreateStaticTensorWithValue(
+        input.GetDataType(), input.GetQuantParams(), static_dims, 0.0f);
+    if (zero == nullptr) {
+      continue;
+    }
+    ::qnn::OpWrapper add_op =
+        ::qnn::CreateElementWiseAddOp(input, *zero, output);
+    LITERT_LOG(LITERT_INFO,
+               "LowerDuplicateConcat: rewrote '%s' (%zu identical inputs, "
+               "axis %u) to broadcast ElementWiseAdd",
+               std::string(op.GetName()).c_str(), input_count, axis);
+    ops[i] = std::move(add_op);
+  }
+}
+
 """
 
 ANCHOR_HELPER = """LiteRtStatus MapGraph(const LiteRtCompilerContext* ctx, QnnManager& qnn,"""
@@ -263,6 +359,7 @@ ANCHOR_CALL = """  const ::qnn::G2GConfig g2g_option = ::qnn::G2GConfig::kMHAOpt
 """
 
 NEW_CALL = ANCHOR_CALL + """  CommuteTransposeOverConcat(graph_op_wrappers, tensor_pool);
+  LowerDuplicateConcat(graph_op_wrappers, tensor_pool);
 """
 
 

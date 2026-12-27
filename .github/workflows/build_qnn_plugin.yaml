@@ -69,6 +69,8 @@ jobs:
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "CommuteTransposeOverConcat" \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
+          grep -q "LowerDuplicateConcat" \
+            litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           # The auxiliary IR headers from the 2.51 mirror lack the 2.53
           # TARGET_BACKEND custom config. The IR backend is only used for DLC
           # export (not NPU compilation), so keep its serialization config only.
