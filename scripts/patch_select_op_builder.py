@@ -3,8 +3,8 @@
 
 QNN HTP turns ElementWiseSelect into the internal q::Select.exe op, which has
 no TCM migration properties and makes graph prepare fail on Hexagon V73.
-Replacing floating point Select/SelectV2 with Cast + Subtract + Multiply + Add
-avoids that internal op while keeping exact semantics for finite masks.
+Replacing floating point Select/SelectV2 with ElementWiseNot + Cast + Multiply
++ Add avoids that internal op while keeping exact semantics for finite masks.
 """
 
 import sys
@@ -52,8 +52,11 @@ NEW = """LiteRtStatus BuildSelectOp(const compiler::Op& litert_op,
   // migration properties and fails graph prepare on V73.  Lower floating
   // point Select to arithmetic instead:
   //   mask = Cast(condition)
-  //   not_mask = 1 - mask
+  //   not_mask = Cast(Not(condition))
   //   output = mask * x + not_mask * y
+  // Using ElementWiseNot on the BOOL condition avoids ElementWiseSubtract on
+  // FLOAT_32 tensors: QNN rewrites that subtract into a Sub@t*3/PlainFloat
+  // producer that q::flat_from_vtcm cannot consume on V73 (prepare 0x3ea).
   const std::vector<std::uint32_t> cond_dims = condition.GetDimensions();
   const std::vector<std::uint32_t> x_dims = input_1.GetDimensions();
   const std::vector<std::uint32_t> y_dims = input_2.GetDimensions();
@@ -70,30 +73,18 @@ NEW = """LiteRtStatus BuildSelectOp(const compiler::Op& litert_op,
     return dims;
   };
 
-  // Scalar 1.0 in the activation dtype for 1 - mask.
-  const std::size_t elem_size = ::qnn::GetDataTypeSize(data_type);
-  std::vector<std::uint8_t> one_data(elem_size, 0);
-  if (data_type == QNN_DATATYPE_FLOAT_32) {
-    const std::uint32_t bits = 0x3f800000u;
-    for (std::size_t i = 0; i < elem_size && i < 4; ++i) {
-      one_data[i] = static_cast<std::uint8_t>((bits >> (8 * i)) & 0xffu);
-    }
-  } else if (data_type == QNN_DATATYPE_FLOAT_16) {
-    one_data[0] = 0x00;
-    one_data[1] = 0x3c;
-  }
-  ::qnn::TensorWrapper& one_tensor = tensor_pool.CreateStaticTensor(
-      data_type, ::qnn::QuantizeParamsWrapperVariant{}, {1},
-      static_cast<std::uint32_t>(one_data.size()), one_data.data());
-
   ::qnn::TensorWrapper& mask_fp = tensor_pool.CreateNativeTensor(
       data_type, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
   op_wrappers.emplace_back(::qnn::CreateCastOp(condition, mask_fp));
 
-  ::qnn::TensorWrapper& not_mask_fp =
-      tensor_pool.CloneNativeTensorFrom(mask_fp);
+  ::qnn::TensorWrapper& not_condition = tensor_pool.CreateNativeTensor(
+      QNN_DATATYPE_BOOL_8, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
   op_wrappers.emplace_back(
-      ::qnn::CreateElementWiseSubtractOp(one_tensor, mask_fp, not_mask_fp));
+      ::qnn::CreateElementWiseNotOp(condition, not_condition));
+
+  ::qnn::TensorWrapper& not_mask_fp = tensor_pool.CreateNativeTensor(
+      data_type, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
+  op_wrappers.emplace_back(::qnn::CreateCastOp(not_condition, not_mask_fp));
 
   // term1 = mask * x
   ::qnn::TensorWrapper& term1 = tensor_pool.CreateNativeTensor(
