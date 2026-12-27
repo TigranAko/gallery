@@ -5,6 +5,12 @@ QNN HTP turns ElementWiseSelect into the internal q::Select.exe op, which has
 no TCM migration properties and makes graph prepare fail on Hexagon V73.
 Replacing floating point Select/SelectV2 with ElementWiseNot + Cast + Multiply
 + Add avoids that internal op while keeping exact semantics for finite masks.
+
+On V73 a Cast from a computed BOOL tensor directly into a F32 Multiply gets
+rewritten to Dequantize@ff.fB/PlainFloat, which q::flat_from_vtcm cannot
+consume during graph prepare (0x3ea).  Passing each cast mask through
+ElementWiseSquaredDifference(mask, 0) preserves 0/1 values for finite masks
+and keeps the HTP optimizer from fusing the Cast into that unsupported op.
 """
 
 import sys
@@ -73,9 +79,33 @@ NEW = """LiteRtStatus BuildSelectOp(const compiler::Op& litert_op,
     return dims;
   };
 
+  // Static scalar zero used to keep cast BOOL masks out of the unsupported
+  // Dequantize@ff.fB/PlainFloat optimizer fusion.
+  const std::uint16_t zero_f16 = 0;
+  const std::uint32_t zero_f32 = 0;
+  const void* zero_data = data_type == QNN_DATATYPE_FLOAT_16
+                              ? static_cast<const void*>(&zero_f16)
+                              : static_cast<const void*>(&zero_f32);
+  const std::uint32_t zero_bytes = data_type == QNN_DATATYPE_FLOAT_16
+                                       ? sizeof(zero_f16)
+                                       : sizeof(zero_f32);
+  ::qnn::TensorWrapper& zero_scalar = tensor_pool.CreateStaticTensor(
+      data_type, ::qnn::QuantizeParamsWrapperVariant{}, {1}, zero_bytes,
+      zero_data);
+
   ::qnn::TensorWrapper& mask_fp = tensor_pool.CreateNativeTensor(
       data_type, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
   op_wrappers.emplace_back(::qnn::CreateCastOp(condition, mask_fp));
+
+  ::qnn::TensorWrapper& mask_sq = tensor_pool.CreateNativeTensor(
+      data_type, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
+  {
+    ::qnn::OpWrapper& sqdiff = ::qnn::CreateOpWrapper(
+        op_wrappers, QNN_OP_ELEMENT_WISE_SQUARED_DIFFERENCE);
+    sqdiff.AddInputTensor(mask_fp);
+    sqdiff.AddInputTensor(zero_scalar);
+    sqdiff.AddOutputTensor(mask_sq);
+  }
 
   ::qnn::TensorWrapper& not_condition = tensor_pool.CreateNativeTensor(
       QNN_DATATYPE_BOOL_8, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
@@ -86,16 +116,26 @@ NEW = """LiteRtStatus BuildSelectOp(const compiler::Op& litert_op,
       data_type, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
   op_wrappers.emplace_back(::qnn::CreateCastOp(not_condition, not_mask_fp));
 
+  ::qnn::TensorWrapper& not_mask_sq = tensor_pool.CreateNativeTensor(
+      data_type, ::qnn::QuantizeParamsWrapperVariant{}, cond_dims);
+  {
+    ::qnn::OpWrapper& sqdiff = ::qnn::CreateOpWrapper(
+        op_wrappers, QNN_OP_ELEMENT_WISE_SQUARED_DIFFERENCE);
+    sqdiff.AddInputTensor(not_mask_fp);
+    sqdiff.AddInputTensor(zero_scalar);
+    sqdiff.AddOutputTensor(not_mask_sq);
+  }
+
   // term1 = mask * x
   ::qnn::TensorWrapper& term1 = tensor_pool.CreateNativeTensor(
       data_type, ::qnn::QuantizeParamsWrapperVariant{},
       broadcast_dims(cond_dims, x_dims));
   if (cond_dims.size() <= x_dims.size()) {
     op_wrappers.emplace_back(
-        ::qnn::CreateElementWiseMulOp(mask_fp, input_1, term1));
+        ::qnn::CreateElementWiseMulOp(mask_sq, input_1, term1));
   } else {
     op_wrappers.emplace_back(
-        ::qnn::CreateElementWiseMulOp(input_1, mask_fp, term1));
+        ::qnn::CreateElementWiseMulOp(input_1, mask_sq, term1));
   }
 
   // term2 = (1 - mask) * y.  Keep the lower-rank (scalar) operand first; the
@@ -105,10 +145,10 @@ NEW = """LiteRtStatus BuildSelectOp(const compiler::Op& litert_op,
       broadcast_dims(y_dims, cond_dims));
   if (y_dims.size() <= cond_dims.size()) {
     op_wrappers.emplace_back(
-        ::qnn::CreateElementWiseMulOp(input_2, not_mask_fp, term2));
+        ::qnn::CreateElementWiseMulOp(input_2, not_mask_sq, term2));
   } else {
     op_wrappers.emplace_back(
-        ::qnn::CreateElementWiseMulOp(not_mask_fp, input_2, term2));
+        ::qnn::CreateElementWiseMulOp(not_mask_sq, input_2, term2));
   }
 
   op_wrappers.emplace_back(
