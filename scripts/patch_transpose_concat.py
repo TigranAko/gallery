@@ -346,6 +346,164 @@ void LowerDuplicateConcat(std::vector<::qnn::OpWrapper>& ops,
   }
 }
 
+
+// Lower remaining F32 Concat ops to per-input Pad + ElementWiseAdd chain.
+// The V73 central tiler splits large Concat ops into tiles and may place some
+// tiled inner Concat outputs in TCM (PlainFloat_TCM) and others in DDR
+// (PlainFloat); prepare then rejects the outer q::Concat with 0x3ea.  Padding
+// each input into the output shape and summing the padded tensors uses only
+// Pad/Add, which tile independently per output slice and do not need a final
+// Concat op.  Only unquantized F32 is handled; other types keep the original
+// Concat.
+void LowerConcatToPaddedAdd(std::vector<::qnn::OpWrapper>& ops,
+                            ::qnn::TensorPool& tensor_pool) {
+  for (std::size_t i = 0; i < ops.size(); ++i) {
+    ::qnn::OpWrapper& op = ops[i];
+    if (!op.IsOpCode(::qnn::QnnOpCode::kConcat)) {
+      continue;
+    }
+    const std::size_t input_count = op.GetInputCount();
+    if (input_count < 2) {
+      continue;
+    }
+    const Qnn_OpConfig_t op_config = op.GetOpConfig();
+    if (op_config.v1.numOfOutputs != 1) {
+      continue;
+    }
+    const ::qnn::TensorWrapper& output = op.GetOutputTensor(0);
+    if (!output.IsF32() || output.IsQuant()) {
+      continue;
+    }
+    const auto& out_dims = output.GetDimensions();
+    const std::size_t rank = out_dims.size();
+    if (rank == 0) {
+      continue;
+    }
+    const auto axis_scalar = op.GetScalarParam(0);
+    if (!axis_scalar.has_value()) {
+      continue;
+    }
+    Qnn_Param_t axis_param;
+    axis_scalar->CloneTo(axis_param);
+    if (axis_param.paramType != QNN_PARAMTYPE_SCALAR) {
+      continue;
+    }
+    std::uint32_t axis = 0;
+    if (axis_param.scalarParam.dataType == QNN_DATATYPE_UINT_32) {
+      axis = axis_param.scalarParam.uint32Value;
+    } else if (axis_param.scalarParam.dataType == QNN_DATATYPE_INT_32) {
+      const std::int32_t signed_axis = axis_param.scalarParam.int32Value;
+      if (signed_axis < 0) {
+        continue;
+      }
+      axis = static_cast<std::uint32_t>(signed_axis);
+    } else {
+      continue;
+    }
+    if (axis >= rank) {
+      continue;
+    }
+    bool shapes_ok = true;
+    std::uint32_t axis_sum = 0;
+    for (std::size_t k = 0; k < input_count; ++k) {
+      const ::qnn::TensorWrapper& input = op.GetInputTensor(k);
+      if (!input.IsF32() || input.IsQuant()) {
+        shapes_ok = false;
+        break;
+      }
+      const auto& in_dims = input.GetDimensions();
+      if (in_dims.size() != rank || in_dims[axis] == 0) {
+        shapes_ok = false;
+        break;
+      }
+      for (std::size_t d = 0; d < rank; ++d) {
+        if (d != axis && in_dims[d] != out_dims[d]) {
+          shapes_ok = false;
+        }
+      }
+      if (!shapes_ok) {
+        break;
+      }
+      axis_sum += in_dims[axis];
+    }
+    if (!shapes_ok || axis_sum != out_dims[axis]) {
+      continue;
+    }
+
+    std::vector<::qnn::OpWrapper> replacement;
+    std::vector<const ::qnn::TensorWrapper*> padded_tensors;
+    replacement.reserve(input_count * 2 - 1);
+    padded_tensors.reserve(input_count);
+    std::uint32_t offset = 0;
+    bool pads_ok = true;
+    for (std::size_t k = 0; k < input_count; ++k) {
+      const ::qnn::TensorWrapper& input = op.GetInputTensor(k);
+      const auto& in_dims = input.GetDimensions();
+      std::vector<std::uint32_t> pad_data(rank * 2, 0);
+      pad_data[axis * 2] = offset;
+      pad_data[axis * 2 + 1] =
+          out_dims[axis] - offset - in_dims[axis];
+      offset += in_dims[axis];
+      const std::vector<std::uint32_t> pad_dims = {static_cast<std::uint32_t>(
+                                                       rank),
+                                                   2u};
+      ::qnn::TensorWrapper& pad_tensor = tensor_pool.CreateStaticTensor(
+          QNN_DATATYPE_UINT_32, input.GetQuantParams(), pad_dims,
+          static_cast<std::uint32_t>(pad_data.size() * sizeof(std::uint32_t)),
+          pad_data.data());
+      ::qnn::TensorWrapper& padded =
+          tensor_pool.CloneNativeTensorFrom(input, out_dims);
+      ::qnn::OpWrapper pad_op(
+          ::qnn::GetUniqueOpName(QNN_OP_PAD), QNN_OP_PAD,
+          ::qnn::QnnOpCode::kPad);
+      pad_op.AddInputTensor(input);
+      pad_op.AddOutputTensor(padded);
+      pad_op.AddScalarParam<std::uint32_t>(
+          QNN_OP_PAD_PARAM_SCHEME, QNN_OP_PAD_SCHEME_CONSTANT);
+      pad_op.AddTensorParam(QNN_OP_PAD_PARAM_PAD_AMOUNT, pad_tensor);
+      pad_op.AddScalarParam<float>(QNN_OP_PAD_PARAM_PAD_CONSTANT_VALUE, 0.0f);
+      replacement.emplace_back(std::move(pad_op));
+      padded_tensors.push_back(&padded);
+    }
+    if (!pads_ok) {
+      continue;
+    }
+    const ::qnn::TensorWrapper* acc = padded_tensors[0];
+    for (std::size_t k = 1; k < padded_tensors.size(); ++k) {
+      const bool last = (k + 1 == padded_tensors.size());
+      ::qnn::TensorWrapper* add_output = nullptr;
+      if (last) {
+        add_output = const_cast<::qnn::TensorWrapper*>(&output);
+      } else {
+        add_output = &tensor_pool.CloneNativeTensorFrom(*acc, out_dims);
+      }
+      ::qnn::OpWrapper add_op =
+          ::qnn::CreateElementWiseAddOp(*acc, *padded_tensors[k], *add_output);
+      replacement.emplace_back(std::move(add_op));
+      acc = add_output;
+    }
+    LITERT_LOG(LITERT_INFO,
+               "LowerConcatToPaddedAdd: rewrote '%s' (%zu inputs, rank %zu, "
+               "axis %u) to Pad + ElementWiseAdd",
+               std::string(op.GetName()).c_str(), input_count, rank, axis);
+    std::vector<::qnn::OpWrapper> rebuilt;
+    rebuilt.reserve(ops.size() - 1 + replacement.size());
+    for (std::size_t oi = 0; oi < ops.size(); ++oi) {
+      if (oi == i) {
+        for (auto& new_op : replacement) {
+          rebuilt.emplace_back(std::move(new_op));
+        }
+      } else {
+        rebuilt.emplace_back(std::move(ops[oi]));
+      }
+    }
+    ops = std::move(rebuilt);
+    // Continue scanning after the newly inserted replacement ops.  They are
+    // Pad/Add, not Concat, so restart from i keeps indices valid.
+    i = i + replacement.size() - 1;
+  }
+}
+
 """
 
 ANCHOR_HELPER = """LiteRtStatus MapGraph(const LiteRtCompilerContext* ctx, QnnManager& qnn,"""
@@ -360,6 +518,7 @@ ANCHOR_CALL = """  const ::qnn::G2GConfig g2g_option = ::qnn::G2GConfig::kMHAOpt
 
 NEW_CALL = ANCHOR_CALL + """  CommuteTransposeOverConcat(graph_op_wrappers, tensor_pool);
   LowerDuplicateConcat(graph_op_wrappers, tensor_pool);
+  LowerConcatToPaddedAdd(graph_op_wrappers, tensor_pool);
 """
 
 
