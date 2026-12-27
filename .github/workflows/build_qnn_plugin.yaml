@@ -51,7 +51,7 @@ jobs:
             litert-src/litert/vendors/qualcomm/core/builders/dynamic_update_slice_op_builder.cc
           cp scripts/cumsum_op_builder.cc \
             litert-src/litert/vendors/qualcomm/core/builders/cumsum_op_builder.cc
-          grep -q "QNN_OP_MAT_MUL" \
+          grep -q "CreateMatmulOp" \
             litert-src/litert/vendors/qualcomm/core/builders/cumsum_op_builder.cc
           grep -q "QNN_OP_CUMULATIVE_SUM" \
             litert-src/litert/vendors/qualcomm/core/builders/cumsum_op_builder.cc
