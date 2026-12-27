@@ -516,9 +516,9 @@ ANCHOR_CALL = """  const ::qnn::G2GConfig g2g_option = ::qnn::G2GConfig::kMHAOpt
                         });
 """
 
-NEW_CALL = ANCHOR_CALL + """  CommuteTransposeOverConcat(graph_op_wrappers, tensor_pool);
-  LowerDuplicateConcat(graph_op_wrappers, tensor_pool);
+NEW_CALL = ANCHOR_CALL + """  LowerDuplicateConcat(graph_op_wrappers, tensor_pool);
   LowerConcatToMaskedAdd(graph_op_wrappers, tensor_pool);
+  CommuteTransposeOverConcat(graph_op_wrappers, tensor_pool);
 """
 
 
