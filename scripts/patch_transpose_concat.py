@@ -38,7 +38,10 @@ void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
       if (!is_concat(concat)) {
         continue;
       }
-      if (concat.GetInputCount() < 2 || concat.GetOutputCount() != 1) {
+      const Qnn_OpConfig_t concat_config = concat.GetOpConfig();
+      if (concat.GetInputCount() < 2 ||
+          concat_config.v1.numOfInputs < 2 ||
+          concat_config.v1.numOfOutputs != 1) {
         continue;
       }
       const ::qnn::TensorWrapper& concat_out = concat.GetOutputTensor(0);
@@ -68,11 +71,12 @@ void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
       }
 
       ::qnn::OpWrapper& transpose = ops[transpose_idx];
+      const Qnn_OpConfig_t transpose_config = transpose.GetOpConfig();
       if (transpose.GetInputCount() != 1 ||
-          transpose.GetOutputCount() != 1) {
+          transpose_config.v1.numOfInputs != 1 ||
+          transpose_config.v1.numOfOutputs != 1) {
         continue;
       }
-      const Qnn_OpConfig_t transpose_config = transpose.GetOpConfig();
       if (transpose_config.v1.numOfParams != 1 ||
           transpose_config.v1.params[0].paramType != QNN_PARAMTYPE_TENSOR) {
         continue;
