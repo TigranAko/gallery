@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Patch LiteRT's QNN graph composer to commute Transpose past Concat.
+
+On Hexagon V73, graph prepare tiles a large Transpose feeding from a Concat.
+The tiler can place one tiled inner Concat in TCM (PlainFloat_TCM) and another
+in DDR (PlainFloat), leaving the outer q::Concat with mixed memory types.  The
+prepare op registry then rejects it with "Selecting disabled op ... q::Concat"
+and finalize fails with 0x3ea (seen on Qwen3-1.7B).
+
+Transpose(Concat(axis=a, X_i)) is mathematically identical to
+Concat(axis=perm[a], Transpose(X_i)), so rewrite that pattern before emitting
+the QNN graph.  This keeps prepare from creating the mixed-placement tiled
+Concat while preserving exact semantics.
+"""
+
+import sys
+
+MARKER = "CommuteTransposeOverConcat"
+
+HELPER = r"""
+// Rewrite Transpose(Concat(axis=a, X_i)) to
+// Concat(axis=perm[a], Transpose(X_i)) so Hexagon V73 graph prepare does not
+// tile a Transpose around a Concat and end up with mixed PlainFloat /
+// PlainFloat_TCM inputs to an internal q::Concat (prepare failure 0x3ea).
+void CommuteTransposeOverConcat(std::vector<::qnn::OpWrapper>& ops,
+                                ::qnn::TensorPool& tensor_pool) {
+  auto is_op_type = [](const ::qnn::OpWrapper& op, const char* type) {
+    const char* name = op.GetTypeName();
+    return name != nullptr && std::string_view(name) == type;
+  };
+
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (std::size_t concat_idx = 0; concat_idx < ops.size(); ++concat_idx) {
+      ::qnn::OpWrapper& concat = ops[concat_idx];
+      if (!is_op_type(concat, QNN_OP_CONCAT)) {
+        continue;
+      }
+      if (concat.GetInputCount() < 2 || concat.GetOutputCount() != 1) {
+        continue;
+      }
+      const ::qnn::TensorWrapper& concat_out = concat.GetOutputTensor(0);
+      if (concat_out.IsSubgraphOutput() || concat_out.IsQuant()) {
+        continue;
+      }
+
+      // Only rewrite when the concat output has a single consumer, which must
+      // be a Transpose.
+      std::size_t transpose_idx = ops.size();
+      std::size_t consumer_count = 0;
+      for (std::size_t oi = 0; oi < ops.size(); ++oi) {
+        const ::qnn::OpWrapper& consumer = ops[oi];
+        for (std::size_t ii = 0; ii < consumer.GetInputCount(); ++ii) {
+          if (&consumer.GetInputTensor(ii) != &concat_out) {
+            continue;
+          }
+          ++consumer_count;
+          if (is_op_type(consumer, QNN_OP_TRANSPOSE)) {
+            transpose_idx = oi;
+          }
+        }
+      }
+      if (consumer_count != 1 || transpose_idx <= concat_idx ||
+          transpose_idx >= ops.size()) {
+        continue;
+      }
+
+      ::qnn::OpWrapper& transpose = ops[transpose_idx];
+      if (transpose.GetInputCount() != 1 ||
+          transpose.GetOutputCount() != 1) {
+        continue;
+      }
+      const Qnn_OpConfig_t transpose_config = transpose.GetOpConfig();
+      if (transpose_config.v1.numOfParams != 1 ||
+          transpose_config.v1.params[0].paramType != QNN_PARAMTYPE_TENSOR) {
+        continue;
+      }
+      const ::qnn::TensorWrapper& perm_tensor =
+          transpose.GetTensorParam(0).GetTensor();
+      if (!perm_tensor.IsTensorStatic() || perm_tensor.IsQuant()) {
+        continue;
+      }
+      const auto perm_data_type = perm_tensor.GetDataType();
+      std::vector<std::uint32_t> perm;
+      if (perm_data_type == QNN_DATATYPE_UINT_32) {
+        const auto data = perm_tensor.GetTensorData<std::uint32_t>();
+        if (!data.has_value()) continue;
+        perm.assign(data->begin(), data->end());
+      } else if (perm_data_type == QNN_DATATYPE_INT_32) {
+        const auto data = perm_tensor.GetTensorData<std::int32_t>();
+        if (!data.has_value()) continue;
+        perm.reserve(data->size());
+        for (const std::int32_t v : *data) {
+          if (v < 0) {
+            perm.clear();
+            break;
+          }
+          perm.push_back(static_cast<std::uint32_t>(v));
+        }
+      } else {
+        continue;
+      }
+
+      const std::size_t rank = concat_out.GetDimensions().size();
+      if (rank == 0 || perm.size() != rank) {
+        continue;
+      }
+      std::vector<bool> seen(rank, false);
+      bool valid_perm = true;
+      for (const std::uint32_t p : perm) {
+        if (p >= rank || seen[p]) {
+          valid_perm = false;
+          break;
+        }
+        seen[p] = true;
+      }
+      if (!valid_perm) {
+        continue;
+      }
+
+      Qnn_Param_t axis_param;
+      const auto axis_scalar = concat.GetScalarParam(0);
+      if (!axis_scalar.has_value()) {
+        continue;
+      }
+      axis_scalar->CloneTo(axis_param);
+      if (axis_param.paramType != QNN_PARAMTYPE_SCALAR) {
+        continue;
+      }
+      std::uint32_t axis = 0;
+      if (axis_param.scalarParam.dataType == QNN_DATATYPE_UINT_32) {
+        axis = axis_param.scalarParam.uint32Value;
+      } else if (axis_param.scalarParam.dataType == QNN_DATATYPE_INT_32) {
+        const std::int32_t signed_axis = axis_param.scalarParam.int32Value;
+        if (signed_axis < 0) {
+          continue;
+        }
+        axis = static_cast<std::uint32_t>(signed_axis);
+      } else {
+        continue;
+      }
+      if (axis >= rank) {
+        continue;
+      }
+
+      const auto& concat_out_dims = concat_out.GetDimensions();
+      std::vector<std::uint32_t> axis_sum(1, 0);
+      bool shapes_ok = true;
+      for (std::size_t ii = 0; ii < concat.GetInputCount(); ++ii) {
+        const ::qnn::TensorWrapper& input = concat.GetInputTensor(ii);
+        if (input.IsQuant() ||
+            input.GetDataType() != concat_out.GetDataType() ||
+            input.GetDimensions().size() != rank) {
+          shapes_ok = false;
+          break;
+        }
+        const auto& input_dims = input.GetDimensions();
+        for (std::size_t j = 0; j < rank; ++j) {
+          if (j == axis) {
+            axis_sum[0] += input_dims[j];
+          } else if (input_dims[j] != concat_out_dims[j]) {
+            shapes_ok = false;
+          }
+        }
+        if (!shapes_ok) break;
+      }
+      if (!shapes_ok || axis_sum[0] != concat_out_dims[axis]) {
+        continue;
+      }
+
+      const ::qnn::TensorWrapper& transpose_out =
+          transpose.GetOutputTensor(0);
+      if (transpose_out.GetDataType() != concat_out.GetDataType() ||
+          transpose_out.GetDimensions().size() != rank) {
+        continue;
+      }
+      const auto& transpose_out_dims = transpose_out.GetDimensions();
+      bool transpose_shape_ok = true;
+      for (std::size_t j = 0; j < rank; ++j) {
+        if (transpose_out_dims[j] != concat_out_dims[perm[j]]) {
+          transpose_shape_ok = false;
+          break;
+        }
+      }
+      if (!transpose_shape_ok) {
+        continue;
+      }
+
+      std::vector<::qnn::OpWrapper> replacement;
+      replacement.reserve(concat.GetInputCount() + 1);
+      std::vector<::qnn::ConstTensorWrapperRef> transposed_inputs;
+      transposed_inputs.reserve(concat.GetInputCount());
+      for (std::size_t ii = 0; ii < concat.GetInputCount(); ++ii) {
+        const ::qnn::TensorWrapper& input = concat.GetInputTensor(ii);
+        const auto& input_dims = input.GetDimensions();
+        std::vector<std::uint32_t> transposed_dims(rank);
+        for (std::size_t j = 0; j < rank; ++j) {
+          transposed_dims[j] = input_dims[perm[j]];
+        }
+        ::qnn::TensorWrapper& transposed_input =
+            tensor_pool.CloneNativeTensorFrom(input, transposed_dims);
+        transposed_inputs.emplace_back(std::cref(transposed_input));
+        replacement.emplace_back(
+            ::qnn::CreateTransposeOp(input, transposed_input, perm_tensor));
+      }
+      replacement.emplace_back(::qnn::CreateConcatenationOp(
+          transposed_inputs, transpose_out, perm[axis]));
+
+      LITERT_LOG(LITERT_INFO,
+                 "CommuteTransposeOverConcat: rewrote '%s' + '%s' (%zu "
+                 "inputs, rank %zu, concat axis %u -> %u)",
+                 std::string(concat.GetName()).c_str(),
+                 std::string(transpose.GetName()).c_str(),
+                 transposed_inputs.size(), rank, axis, perm[axis]);
+
+      std::vector<::qnn::OpWrapper> rebuilt;
+      rebuilt.reserve(ops.size() - 2 + replacement.size());
+      for (std::size_t oi = 0; oi < ops.size(); ++oi) {
+        if (oi == concat_idx) {
+          for (auto& new_op : replacement) {
+            rebuilt.emplace_back(std::move(new_op));
+          }
+        } else if (oi == transpose_idx) {
+          continue;
+        } else {
+          rebuilt.emplace_back(std::move(ops[oi]));
+        }
+      }
+      ops = std::move(rebuilt);
+      changed = true;
+      break;
+    }
+  }
+}
+"""
+
+ANCHOR_HELPER = """LiteRtStatus MapGraph(const LiteRtCompilerContext* ctx, QnnManager& qnn,"""
+
+ANCHOR_CALL = """  const ::qnn::G2GConfig g2g_option = ::qnn::G2GConfig::kMHAOptPrefill;
+  GraphToGraphTransform(g2g_option, graph_op_wrappers, tensor_pool,
+                        [&qnn, &qnn_backend](::qnn::OpWrapper& op) -> bool {
+                          return qnn.ValidateOp(qnn_backend, op) ==
+                                 kLiteRtStatusOk;
+                        });
+"""
+
+NEW_CALL = ANCHOR_CALL + """  CommuteTransposeOverConcat(graph_op_wrappers, tensor_pool);
+"""
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit(f"usage: {sys.argv[0]} <qnn_compose_graph.cc>")
+    path = sys.argv[1]
+    with open(path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if MARKER in text:
+        print(f"{path}: already patched")
+        return
+    if text.count(ANCHOR_HELPER) != 1:
+        raise SystemExit(f"{path}: MapGraph anchor not found exactly once")
+    if text.count(ANCHOR_CALL) != 1:
+        raise SystemExit(f"{path}: GraphToGraphTransform anchor not found exactly once")
+    text = text.replace(ANCHOR_HELPER, HELPER + "\n" + ANCHOR_HELPER, 1)
+    text = text.replace(ANCHOR_CALL, NEW_CALL, 1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"{path}: patched CommuteTransposeOverConcat")
+
+
+if __name__ == "__main__":
+    main()

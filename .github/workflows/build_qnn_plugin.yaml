@@ -65,6 +65,10 @@ jobs:
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "QNN_OP_ELEMENT_WISE_SQUARED_DIFFERENCE" \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
+          python3 scripts/patch_transpose_concat.py \
+            litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
+          grep -q "CommuteTransposeOverConcat" \
+            litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           # The auxiliary IR headers from the 2.51 mirror lack the 2.53
           # TARGET_BACKEND custom config. The IR backend is only used for DLC
           # export (not NPU compilation), so keep its serialization config only.
