@@ -306,3 +306,24 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
   - Published as pre-release `v1.0.23-f6-npu-beta.9` with the APK asset.
   - On-device beta.9 verification of NPU compile (expect 53 contexts), chat and benchmark:
     **pending**.
+- Beta.10 (versionCode 60, commit `3c334521`):
+  - Moves NPU compilation out of **Settings** into a dedicated **Compile NPU model** dialog in
+    the navigation drawer (next to Settings and Models); the Settings entry is removed. The dialog
+    lists downloaded/imported `.litertlm` models, shows elapsed time, live progress and cache size,
+    and writes the compile report to `Downloads`.
+  - GitHub Actions run `51909230508` succeeded: `F6NpuAllowlistTest`, `scripts/verify_f6_apk.py`
+    and stable signing checks passed.
+  - APK: 176,465,897 bytes, SHA-256
+    `933ebef00147fd9cc254133fbf452ce71a8657c7aa9011b724e86a27dee5e8888`, copied to
+    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.10.apk`.
+  - On-device beta.10 compile attempts with other `.litertlm` models (Maven plugin, beta.10):
+    - `Qwen3_1.7B.litertlm`: compile failed after ~20 s on `q::QNN_RmsNorm`,
+      `QnnGraph_finalize status 0x3ea`, `0 compiler plugins were applied successfully`, so LiteRT
+      fell back to CPU/GPU (report `20261227-183144-npu-compile-failed`).
+    - `Qwen3.5-4B_int8.litertlm`: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` failed on
+      `q::flat_from_vtcm` (`0x3ea`) and fell back to CPU (report `20261227-183641-npu-compile-aborted`).
+  - Termux experiments (beta.10 series commits `19442f96`..`fafee625`) build a source-built QNN
+    compiler plugin from LiteRT `v2.5.0` with DUS/Select/CumSum/RMSNorm/Concat lowerings and a
+    matching source-built `libLiteRt.so`; these are not yet integrated into the APK workflow. On
+    Qwen3-1.7B the prefill partition still hits QNN VTCM limits (`q::Concat`/Softmax tiling
+    requires 8 MB > 4 MB); see the running investigation notes.

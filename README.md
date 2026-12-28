@@ -9,9 +9,11 @@
 > output stayed incoherent: the 2.5.0 compiler plugin's Gemma2-only `DynamicUpdateSlice` lowering
 > overwrote the entire Gemma3 KV cache during decode. Beta.9 patches the compiler plugin to reject
 > `DynamicUpdateSlice` (and versions the cache so the broken beta.8 cache is discarded); Termux
-> validation produced 53 QNN contexts and correct answers. On-device verification of beta.9 NPU
-> compile, chat and benchmark is still required before a stable release. Treat this branch as an
-> experiment.
+> validation produced 53 QNN contexts and correct answers. Beta.10 moves NPU compilation from
+> Settings into a **Compile NPU model** dialog in the navigation drawer. On-device verification of
+> beta.9/beta.10 NPU compile (Gemma3-1B SRQ), chat and benchmark is still required, and NPU
+> compilation of other `.litertlm` models (Qwen3-1.7B, Qwen3.5-2B/4B) still fails in QNN prepare
+> on the Maven plugin (see [F6_NPU.md](F6_NPU.md)). Treat this branch as an experiment.
 
 [![Build Android APK](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml/badge.svg?branch=f6-npu)](https://github.com/TigranAko/gallery/actions/workflows/build_android.yaml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
