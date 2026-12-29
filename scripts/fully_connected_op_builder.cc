@@ -5,11 +5,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <iterator>
 #include <numeric>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -32,6 +34,12 @@ namespace qnn {
 
 namespace {
 constexpr int kBiasIdx = 2;
+// QNN HTP breaks per-channel FullyConnected weights with more than 32768
+// output channels: it inserts a q::NullRequant over the transposed weight
+// (tiled into tens of thousands of sub-ops -> std::bad_alloc during prepare)
+// or silently produces all-zero outputs.  Split large FCs into chunks below
+// that limit and concatenate the quantized outputs.
+constexpr std::uint32_t kMaxFcChannelsPerOp = 16384;
 
 std::vector<OpWrapper> BuildFullyConnectedOpImp(
     TensorPool& tensor_pool, const TensorWrapper& input_tensor,
@@ -113,50 +121,63 @@ std::vector<OpWrapper> BuildInt16FullyConnectedOp(
     if (v > 0.0f) output_scale = v;
   }
 
-  ScaleOffsetQuantizeParamsWrapper input_qparams(input_scale, 0);
-  TensorWrapper& input_q = tensor_pool.CreateNativeTensor(
-      QNN_DATATYPE_SFIXED_POINT_16, input_qparams,
-      input_tensor.GetDimensions());
-  res.emplace_back(CreateQuantizeOp(input_tensor, input_q));
+  const auto* axis_q = std::get_if<AxisScaleOffsetQuantizeParamsWrapper>(
+      &weight_tensor.GetQuantParams());
+  std::vector<float> weight_scales;
+  std::vector<std::int32_t> weight_zps;
+  if (axis_q != nullptr) {
+    weight_scales = axis_q->GetScales();
+    weight_zps = axis_q->GetZeroPoints();
+  }
 
-  const TensorWrapper* bias_q = nullptr;
+  const TensorWrapper* bias_tensor = nullptr;
+  absl::Span<const float> bias_data;
   if (kBiasIdx < inputs.size()) {
-    const TensorWrapper& bias_tensor = inputs[kBiasIdx];
-    if (!bias_tensor.IsF32() || !bias_tensor.IsTensorStatic()) {
+    bias_tensor = &inputs[kBiasIdx].get();
+    if (!bias_tensor->IsF32() || !bias_tensor->IsTensorStatic()) {
       return {};
     }
-    const auto bias_data = bias_tensor.GetTensorData<float>();
-    if (!bias_data.has_value()) {
+    const auto data = bias_tensor->GetTensorData<float>();
+    if (!data.has_value()) {
       return {};
     }
-    const auto& weight_quant = weight_tensor.GetQuantParams();
-    std::vector<float> weight_scales;
-    if (const auto* axis_q =
-            std::get_if<AxisScaleOffsetQuantizeParamsWrapper>(&weight_quant)) {
-      weight_scales = axis_q->GetScales();
-    } else if (const auto* so_q =
-                   std::get_if<ScaleOffsetQuantizeParamsWrapper>(
-                       &weight_quant)) {
-      weight_scales.assign(bias_data->size(), so_q->GetScale());
-    } else if (const auto* bw_q =
-                   std::get_if<BwScaleOffsetQuantizeParamsWrapper>(
-                       &weight_quant)) {
-      weight_scales.assign(bias_data->size(), bw_q->GetScale());
-    } else {
-      return {};
-    }
-    if (weight_scales.size() != bias_data->size()) {
-      return {};
-    }
-    std::vector<std::int32_t> bias_q_data(bias_data->size());
-    std::vector<float> bias_scales(bias_data->size());
-    std::vector<std::int32_t> bias_zps(bias_data->size(), 0);
-    for (size_t i = 0; i < bias_data->size(); ++i) {
-      bias_scales[i] = input_scale * weight_scales[i];
-      if (bias_scales[i] <= 0.0f) {
+    bias_data = *data;
+    if (weight_scales.empty()) {
+      const auto& weight_quant = weight_tensor.GetQuantParams();
+      if (const auto* so_q =
+              std::get_if<ScaleOffsetQuantizeParamsWrapper>(&weight_quant)) {
+        weight_scales.assign(bias_data.size(), so_q->GetScale());
+      } else if (const auto* bw_q =
+                     std::get_if<BwScaleOffsetQuantizeParamsWrapper>(
+                         &weight_quant)) {
+        weight_scales.assign(bias_data.size(), bw_q->GetScale());
+      } else {
         return {};
       }
-      const float scaled = (*bias_data)[i] / bias_scales[i];
+    }
+    if (weight_scales.size() != bias_data.size()) {
+      return {};
+    }
+    for (size_t i = 0; i < bias_data.size(); ++i) {
+      if (input_scale * weight_scales[i] <= 0.0f) {
+        return {};
+      }
+    }
+  }
+
+  auto make_bias_q = [&](std::size_t start, std::size_t count,
+                         const std::vector<std::uint32_t>& dims)
+      -> const TensorWrapper* {
+    if (bias_tensor == nullptr) {
+      return nullptr;
+    }
+    std::vector<std::int32_t> bias_q_data(count);
+    std::vector<float> bias_scales(count);
+    std::vector<std::int32_t> bias_zps(count, 0);
+    for (std::size_t i = 0; i < count; ++i) {
+      const std::size_t idx = start + i;
+      bias_scales[i] = input_scale * weight_scales[idx];
+      const float scaled = bias_data[idx] / bias_scales[i];
       const float clamped =
           std::max(-2147483648.0f, std::min(2147483647.0f, scaled));
       bias_q_data[i] = static_cast<std::int32_t>(std::llround(clamped));
@@ -165,20 +186,101 @@ std::vector<OpWrapper> BuildInt16FullyConnectedOp(
         kWeightChannelAxis, absl::MakeConstSpan(bias_scales),
         absl::MakeConstSpan(bias_zps));
     TensorWrapper& bias_q_tensor = tensor_pool.CreateStaticTensor(
-        QNN_DATATYPE_SFIXED_POINT_32, bias_qparams,
-        bias_tensor.GetDimensions(),
+        QNN_DATATYPE_SFIXED_POINT_32, bias_qparams, dims,
         sizeof(std::int32_t) * bias_q_data.size(), bias_q_data.data());
-    bias_q = &bias_q_tensor;
-  }
+    return &bias_q_tensor;
+  };
+
+  ScaleOffsetQuantizeParamsWrapper input_qparams(input_scale, 0);
+  TensorWrapper& input_q = tensor_pool.CreateNativeTensor(
+      QNN_DATATYPE_SFIXED_POINT_16, input_qparams,
+      input_tensor.GetDimensions());
+  res.emplace_back(CreateQuantizeOp(input_tensor, input_q));
 
   ScaleOffsetQuantizeParamsWrapper output_qparams(output_scale, 0);
   TensorWrapper& output_q = tensor_pool.CreateNativeTensor(
       QNN_DATATYPE_SFIXED_POINT_16, output_qparams,
       output_tensor.GetDimensions());
 
-  auto fc_ops = BuildFullyConnectedOpImp(tensor_pool, input_q, weight_tensor,
-                                         bias_q, output_q, keep_num_dims);
-  std::move(fc_ops.begin(), fc_ops.end(), std::back_inserter(res));
+  const std::uint32_t num_units = weight_tensor.GetDimension(0);
+  const std::uint32_t num_input_elem = weight_tensor.GetDimension(1);
+  std::optional<absl::Span<const std::int8_t>> weight_data;
+  if (axis_q != nullptr && weight_tensor.IsTensorStatic()) {
+    weight_data = weight_tensor.GetTensorData<std::int8_t>();
+  }
+  const bool can_split =
+      num_units > kMaxFcChannelsPerOp && weight_data.has_value() &&
+      weight_data->size() ==
+          static_cast<std::size_t>(num_units) * num_input_elem &&
+      weight_scales.size() == num_units && weight_zps.size() == num_units &&
+      !weight_tensor.GetDimensions().empty() &&
+      !output_tensor.GetDimensions().empty() &&
+      output_tensor.GetDimensions().back() == num_units;
+
+  if (!can_split) {
+    const TensorWrapper* bias_q = nullptr;
+    if (bias_tensor != nullptr) {
+      bias_q = make_bias_q(0, bias_data.size(), bias_tensor->GetDimensions());
+    }
+    auto fc_ops = BuildFullyConnectedOpImp(tensor_pool, input_q, weight_tensor,
+                                           bias_q, output_q, keep_num_dims);
+    std::move(fc_ops.begin(), fc_ops.end(), std::back_inserter(res));
+  } else {
+    QNN_LOG_INFO(
+        "Splitting INT16 FullyConnected with %u output channels into "
+        "%u-channel chunks.",
+        num_units, kMaxFcChannelsPerOp);
+    std::vector<const TensorWrapper*> chunk_outputs;
+    for (std::uint32_t start = 0; start < num_units;
+         start += kMaxFcChannelsPerOp) {
+      const std::uint32_t count =
+          std::min(kMaxFcChannelsPerOp, num_units - start);
+      std::vector<float> chunk_scales(weight_scales.begin() + start,
+                                      weight_scales.begin() + start + count);
+      std::vector<std::int32_t> chunk_zps(weight_zps.begin() + start,
+                                          weight_zps.begin() + start + count);
+      AxisScaleOffsetQuantizeParamsWrapper chunk_wq(
+          kWeightChannelAxis, absl::MakeConstSpan(chunk_scales),
+          absl::MakeConstSpan(chunk_zps));
+      std::vector<std::uint32_t> weight_chunk_dims =
+          weight_tensor.GetDimensions();
+      weight_chunk_dims[0] = count;
+      TensorWrapper& weight_chunk = tensor_pool.CreateStaticTensor(
+          QNN_DATATYPE_SFIXED_POINT_8, chunk_wq, weight_chunk_dims,
+          sizeof(std::int8_t) * count * num_input_elem,
+          weight_data->data() +
+              static_cast<std::size_t>(start) * num_input_elem);
+      const TensorWrapper* bias_chunk = nullptr;
+      if (bias_tensor != nullptr) {
+        std::vector<std::uint32_t> bias_chunk_dims =
+            bias_tensor->GetDimensions();
+        if (bias_chunk_dims.empty()) {
+          bias_chunk_dims = {count};
+        } else {
+          bias_chunk_dims[0] = count;
+        }
+        bias_chunk = make_bias_q(start, count, bias_chunk_dims);
+      }
+      std::vector<std::uint32_t> output_chunk_dims =
+          output_tensor.GetDimensions();
+      output_chunk_dims.back() = count;
+      TensorWrapper& output_chunk = tensor_pool.CreateNativeTensor(
+          QNN_DATATYPE_SFIXED_POINT_16, output_qparams, output_chunk_dims);
+      auto fc_ops = BuildFullyConnectedOpImp(tensor_pool, input_q,
+                                             weight_chunk, bias_chunk,
+                                             output_chunk, keep_num_dims);
+      std::move(fc_ops.begin(), fc_ops.end(), std::back_inserter(res));
+      chunk_outputs.push_back(&output_chunk);
+    }
+    OpWrapper& concat_op = CreateOpWrapper(res, QNN_OP_CONCAT);
+    for (const TensorWrapper* chunk_output : chunk_outputs) {
+      concat_op.AddInputTensor(*chunk_output);
+    }
+    concat_op.AddOutputTensor(output_q);
+    concat_op.AddScalarParam<std::uint32_t>(
+        QNN_OP_CONCAT_PARAM_AXIS,
+        static_cast<std::uint32_t>(output_tensor.GetDimensions().size() - 1));
+  }
 
   OpWrapper& dequantize_op = CreateOpWrapper(res, QNN_OP_DEQUANTIZE);
   dequantize_op.AddInputTensor(output_q);
