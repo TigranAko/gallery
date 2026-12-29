@@ -162,8 +162,8 @@ std::vector<OpWrapper> BuildInt16FullyConnectedOp(
       bias_q_data[i] = static_cast<std::int32_t>(std::llround(clamped));
     }
     AxisScaleOffsetQuantizeParamsWrapper bias_qparams(
-        kWeightChannelAxis, absl::Span<const float>(bias_scales),
-        absl::Span<const std::int32_t>(bias_zps));
+        kWeightChannelAxis, absl::MakeConstSpan(bias_scales),
+        absl::MakeConstSpan(bias_zps));
     TensorWrapper& bias_q_tensor = tensor_pool.CreateStaticTensor(
         QNN_DATATYPE_SFIXED_POINT_32, bias_qparams,
         bias_tensor.GetDimensions(),
