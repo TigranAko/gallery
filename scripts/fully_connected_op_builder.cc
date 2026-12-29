@@ -39,7 +39,7 @@ constexpr int kBiasIdx = 2;
 // (tiled into tens of thousands of sub-ops -> std::bad_alloc during prepare)
 // or silently produces all-zero outputs.  Split large FCs into chunks below
 // that limit and concatenate the quantized outputs.
-constexpr std::uint32_t kMaxFcChannelsPerOp = 16384;
+constexpr std::uint32_t kMaxFcChannelsPerOp = 32768;
 
 std::vector<OpWrapper> BuildFullyConnectedOpImp(
     TensorPool& tensor_pool, const TensorWrapper& input_tensor,
@@ -249,11 +249,15 @@ std::vector<OpWrapper> BuildInt16FullyConnectedOp(
       std::vector<std::uint32_t> weight_chunk_dims =
           weight_tensor.GetDimensions();
       weight_chunk_dims[0] = count;
-      TensorWrapper& weight_chunk = tensor_pool.CreateStaticTensor(
-          QNN_DATATYPE_SFIXED_POINT_8, chunk_wq, weight_chunk_dims,
+      // Reference the original weight buffer instead of copying each chunk:
+      // the source tensor (or TFLite model buffer) outlives graph composition
+      // and QNN copies static tensor data into the graph itself.
+      TensorWrapper& weight_chunk = tensor_pool.CreateStaticTensorWithSuffix(
+          QNN_DATATYPE_SFIXED_POINT_8, chunk_wq, weight_chunk_dims, "_fcchunk",
           sizeof(std::int8_t) * count * num_input_elem,
           weight_data->data() +
-              static_cast<std::size_t>(start) * num_input_elem);
+              static_cast<std::size_t>(start) * num_input_elem,
+          false);
       const TensorWrapper* bias_chunk = nullptr;
       if (bias_tensor != nullptr) {
         std::vector<std::uint32_t> bias_chunk_dims =
