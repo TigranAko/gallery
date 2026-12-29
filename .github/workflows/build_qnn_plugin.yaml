@@ -57,6 +57,12 @@ jobs:
             litert-src/litert/vendors/qualcomm/core/builders/cumsum_op_builder.cc
           grep -q "QNN_OP_CUMULATIVE_SUM" \
             litert-src/litert/vendors/qualcomm/core/builders/cumsum_op_builder.cc
+          cp scripts/fully_connected_op_builder.cc \
+            litert-src/litert/vendors/qualcomm/core/builders/fully_connected_op_builder.cc
+          grep -q "BuildInt16FullyConnectedOp" \
+            litert-src/litert/vendors/qualcomm/core/builders/fully_connected_op_builder.cc
+          grep -q "QNN_OP_DEQUANTIZE" \
+            litert-src/litert/vendors/qualcomm/core/builders/fully_connected_op_builder.cc
           python3 scripts/patch_select_op_builder.py \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "mask \* x + not_mask \* y" \
