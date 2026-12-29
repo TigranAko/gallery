@@ -231,10 +231,14 @@ std::vector<OpWrapper> BuildInt16FullyConnectedOp(
         "%u-channel chunks.",
         num_units, kMaxFcChannelsPerOp);
     std::vector<const TensorWrapper*> chunk_outputs;
-    for (std::uint32_t start = 0; start < num_units;
-         start += kMaxFcChannelsPerOp) {
+    const std::uint32_t num_chunks =
+        (num_units + kMaxFcChannelsPerOp - 1) / kMaxFcChannelsPerOp;
+    const std::uint32_t base_chunk = num_units / num_chunks;
+    const std::uint32_t extra_chunks = num_units % num_chunks;
+    std::uint32_t start = 0;
+    for (std::uint32_t chunk_idx = 0; chunk_idx < num_chunks; ++chunk_idx) {
       const std::uint32_t count =
-          std::min(kMaxFcChannelsPerOp, num_units - start);
+          base_chunk + (chunk_idx < extra_chunks ? 1 : 0);
       std::vector<float> chunk_scales(weight_scales.begin() + start,
                                       weight_scales.begin() + start + count);
       std::vector<std::int32_t> chunk_zps(weight_zps.begin() + start,
@@ -271,6 +275,7 @@ std::vector<OpWrapper> BuildInt16FullyConnectedOp(
                                              output_chunk, keep_num_dims);
       std::move(fc_ops.begin(), fc_ops.end(), std::back_inserter(res));
       chunk_outputs.push_back(&output_chunk);
+      start += count;
     }
     OpWrapper& concat_op = CreateOpWrapper(res, QNN_OP_CONCAT);
     for (const TensorWrapper* chunk_output : chunk_outputs) {
