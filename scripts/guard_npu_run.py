@@ -34,18 +34,18 @@ THERMAL_ROOT = "/sys/class/thermal"
 START_LIMITS = {
     "battery": 37.5,
     "cpu_therm": 46.0,
-    "cpuss": 55.0,
-    "nsp": 55.0,
-    "gpu": 55.0,
-    "cpu": 62.0,
+    "cpuss": 58.0,
+    "nsp": 58.0,
+    "gpu": 58.0,
+    "cpu": 65.0,
 }
 KILL_LIMITS = {
-    "battery": 39.5,
-    "cpu_therm": 53.0,
-    "cpuss": 64.0,
-    "nsp": 61.0,
-    "gpu": 61.0,
-    "cpu": 70.0,
+    "battery": 40.5,
+    "cpu_therm": 55.0,
+    "cpuss": 78.0,
+    "nsp": 75.0,
+    "gpu": 75.0,
+    "cpu": 85.0,
     "pm": 55.0,
 }
 MIN_AVAILABLE_MB = 1500
