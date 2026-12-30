@@ -71,6 +71,16 @@ jobs:
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "QNN_OP_ELEMENT_WISE_SQUARED_DIFFERENCE" \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
+          # QAIRT 2.53 V73 TCM migration breaks several FLOAT_32 elementwise
+          # ops (flat_from_vtcm after a PlainFloat producer, prepare 0x3ea).
+          # Lower Sub to Add+Neg and run the other affected ops in an F16
+          # island; both forms finalize with status 0 on V73.
+          python3 scripts/patch_f32_elementwise.py \
+            litert-src/litert/vendors/qualcomm/core/builders/elementwise_op_builder.cc
+          grep -q "BuildF32ElementwiseViaF16Island" \
+            litert-src/litert/vendors/qualcomm/core/builders/elementwise_op_builder.cc
+          grep -q "QNN_OP_ELEMENT_WISE_NEG" \
+            litert-src/litert/vendors/qualcomm/core/builders/elementwise_op_builder.cc
           python3 scripts/patch_transpose_concat.py \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "CommuteTransposeOverConcat" \
