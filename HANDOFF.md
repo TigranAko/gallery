@@ -20,6 +20,16 @@ NPU-стек устройства и Gemma3-1B SRQ. Решение должно 
 - Отвечать пользователю **на русском**, кратко и по делу.
 - Никакого adb/root: проверка на устройстве только через отчёты/логи приложения в
   `Downloads` и локальный запуск в Termux.
+- **Термобезопасность (обязательно).** Любой тяжёлый запуск NPU/QNN (`run_gen.py`,
+  `probe_run.py`, компиляция) — только в foreground через
+  `python3 scripts/guard_npu_run.py --timeout <120..300> --log <file> -- <cmd>`,
+  без `background:true` и без собственного долгого `timeout`. Guard откажется стартовать,
+  пока телефон горячий (`battery>37.5C`, `cpu_therm>46C`, `cpuss/nsp/gpu>55C`), и убьёт
+  всю process group при `battery>=39.5C`, `cpu_therm>=53C`, `cpuss>=64C`, `nsp/gpu>=61C`,
+  `cpu>=70C`, `MemAvailable<1500MB`, логе >150MB или по таймауту. Даже с guard не
+  запускать компиляции подряд: после каждого запуска ждать остывания (guard сам вернёт
+  код 125, пока не остынет). Нарушение этого правила 30.12 перегрело телефон и привело
+  к перезагрузке.
 - Сборка APK — только через GitHub Actions. Стабильный релиз — только после проверки
   компиляции, NPU-чата и бенчмарка на устройстве.
 - В репозитории gallery не должно быть упоминаний внешнего отдельного проекта
@@ -177,3 +187,14 @@ NPU-стек устройства и Gemma3-1B SRQ. Решение должно 
   `QnnTensor_createGraphTensor`, но это не главная причина падения (главная — maps).
 - Противоречие с пользователем про «Qwen3-1.7B работал на NPU раньше»: не спорить,
   считать целью текущие модели; Qwen3.5-4B — приоритет.
+- Reproducer Qwen3.5-4B tiling: `npu-diag/probe_ops/pattern_mulsum.tflite`
+  (Reshape -> Concat(dup) -> Reshape -> Mul(self) -> Sum axis=3). Без опций:
+  `Tiling of op ... (q::Add)` и `(q::Mul)` по 8192 sub-ops, tile `[1,8,2,32]`,
+  `in_runlist=79311`, 37632 vec, ~24 с. С `QNN_FINALIZE_MULTI=central_tiler_min_tiling=1`:
+  0 tiling-предупреждений, `in_runlist=8851`, 1898 vec, ~8 с, вывод верный.
+- На Qwen3-1.7B `central_tiler_min_tiling=1` убирает `std::bad_alloc` в graph_prepare
+  stage 1 (компиляция 48 с), но вылезает следующий блокер: `q::flat_from_vtcm`
+  (`graph_prepare failed 12`) → движок откатывается на CPU.
+- Полный прогон Qwen3.5-4B с `central_tiler_min_tiling=1` был прерван из-за перегрева
+  телефона (см. термобезопасность); результат prepare ещё не получен.
+- `scripts/guard_npu_run.py` — обязательный watchdog для всех тяжёлых запусков.
