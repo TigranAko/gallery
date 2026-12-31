@@ -42,14 +42,40 @@ START_LIMITS = {
 KILL_LIMITS = {
     "battery": 40.5,
     "cpu_therm": 55.0,
-    "cpuss": 78.0,
-    "nsp": 75.0,
-    "gpu": 75.0,
-    "cpu": 85.0,
+    "cpuss": 90.0,
+    "nsp": 82.0,
+    "gpu": 82.0,
+    "cpu": 102.0,
     "pm": 55.0,
 }
-MIN_AVAILABLE_MB = 1500
+MIN_AVAILABLE_MB = 600
+MAX_RSS_MB = 3000
 MAX_LOG_MB = 150
+
+
+def group_rss_mb(pgid: int) -> float:
+    """Resident memory of all processes in the test's process group."""
+    pages = 0
+    page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as f:
+                stat = f.read().decode("ascii", "replace")
+            right = stat.rfind(")")
+            if right < 0:
+                continue
+            fields = stat[right + 2 :].split()
+            pgrp = int(fields[2])
+            if pgrp != pgid:
+                continue
+            with open(f"/proc/{name}/statm", "rb") as f:
+                resident = int(f.read().split()[1])
+            pages += resident
+        except (OSError, ValueError, IndexError):
+            continue
+    return pages * page_kb / 1024.0
 
 
 def classify(name: str) -> str | None:
@@ -176,6 +202,7 @@ def main() -> int:
     proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT,
                             start_new_session=True)
     peak: dict[str, float] = {}
+    peak_rss_mb = 0.0
     kill_reason: str | None = None
     while proc.poll() is None:
         time.sleep(1.0)
@@ -184,9 +211,14 @@ def main() -> int:
             if v > peak.get(k, -1e9):
                 peak[k] = v
         elapsed = time.time() - start
+        rss_mb = group_rss_mb(proc.pid)
+        if rss_mb > peak_rss_mb:
+            peak_rss_mb = rss_mb
         kill_reason = check_limits(temps, KILL_LIMITS)
         if kill_reason is None and available_mb() < MIN_AVAILABLE_MB:
             kill_reason = f"MemAvailable<{MIN_AVAILABLE_MB}MB"
+        if kill_reason is None and rss_mb > MAX_RSS_MB:
+            kill_reason = f"process RSS>{MAX_RSS_MB}MB (now {rss_mb:.0f}MB)"
         if kill_reason is None and args.log:
             try:
                 if os.path.getsize(args.log) > MAX_LOG_MB * 1024 * 1024:
@@ -205,10 +237,12 @@ def main() -> int:
     final = read_temps()
     if kill_reason is not None:
         print(f"guard: killed ({kill_reason}) after {elapsed:.1f}s; "
+              f"peak_rss={peak_rss_mb:.0f}MB; "
               f"peak: {fmt_temps(peak)}; now: {fmt_temps(final)}",
               file=sys.stderr, flush=True)
         return 124
     print(f"guard: finished rc={rc} in {elapsed:.1f}s; "
+          f"peak_rss={peak_rss_mb:.0f}MB; "
           f"peak: {fmt_temps(peak)}; now: {fmt_temps(final)}",
           flush=True)
     return rc

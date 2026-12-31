@@ -81,6 +81,10 @@ jobs:
             litert-src/litert/vendors/qualcomm/core/builders/elementwise_op_builder.cc
           grep -q "QNN_OP_ELEMENT_WISE_NEG" \
             litert-src/litert/vendors/qualcomm/core/builders/elementwise_op_builder.cc
+          python3 scripts/patch_partial_npu.py \
+            litert-src/litert/vendors/qualcomm/compiler/qnn_compiler_plugin.cc
+          grep -q "NPU weight budget" \
+            litert-src/litert/vendors/qualcomm/compiler/qnn_compiler_plugin.cc
           python3 scripts/patch_transpose_concat.py \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "CommuteTransposeOverConcat" \
