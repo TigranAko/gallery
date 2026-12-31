@@ -48,8 +48,12 @@ KILL_LIMITS = {
     "cpu": 102.0,
     "pm": 70.0,
 }
-MIN_AVAILABLE_MB = 600
-MAX_RSS_MB = int(os.environ.get("F6_GUARD_MAX_RSS_MB", "3200"))
+# OpenCode (~600 MB) and Termux (~200 MB) stay resident while tests run, so
+# the old 3400 MB test-process allowance left too little headroom on a 12 GB
+# phone.  Budget ~2200 MB for the NPU test itself (3400 - 900 - ~300 margin)
+# and abort early if the system as a whole gets tight.
+MIN_AVAILABLE_MB = int(os.environ.get("F6_GUARD_MIN_AVAIL_MB", "1500"))
+MAX_RSS_MB = int(os.environ.get("F6_GUARD_MAX_RSS_MB", "2200"))
 MAX_LOG_MB = 150
 
 
