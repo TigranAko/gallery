@@ -18,6 +18,16 @@ This patch changes the QNN compiler plugin in two ways:
    of keeping every context alive until the end of the compile.  This bounds
    the compile-time peak to roughly one partition at a time.
 
+Optional experiment switches (all off by default):
+- F6_NPU_FORCE_JIT=1: compile without serializing context binaries.
+- F6_NPU_FORCE_WEIGHT_SHARING=1: reuse one QNN context for subgraphs that
+  reference the same weights.
+- F6_NPU_SHARE_BY_CONTENT=1: match shared weights by sampled content hash
+  instead of buffer id (prefill/decode use different external buffer ids for
+  the same file offsets).
+- F6_NPU_FORCE_HTP_WEIGHT_SHARING=1: also request QNN HTP weight sharing on
+  device (upstream enables the config only on x86-64 hosts).
+
 The default budget is 384 MiB per NPU partition.  For experiments it can be
 overridden with F6_NPU_MAX_WEIGHTS_MB; production uses the compiled default.
 """
@@ -117,6 +127,144 @@ NEW_COMPOSE = """    if (!backend_options.GetSchematicDir().empty()) {
     if (backend_options.GetEnableJustInTime()) {
 """
 
+
+OLD_OPTIONS = """  auto backend_options = compiler_plugin->Options();
+  auto compose_graph_options = compiler_plugin->Options();
+"""
+
+NEW_OPTIONS = """  auto backend_options = compiler_plugin->Options();
+  auto compose_graph_options = compiler_plugin->Options();
+  if (const char* env = std::getenv("F6_NPU_FORCE_JIT")) {
+    if (std::string(env) == "1") {
+      LITERT_LOG(LITERT_INFO,
+                 "F6_NPU_FORCE_JIT: enabling Just-In-Time compilation");
+      backend_options.SetEnableJustInTime(true);
+    }
+  }
+  if (const char* env = std::getenv("F6_NPU_FORCE_WEIGHT_SHARING")) {
+    if (std::string(env) == "1") {
+      LITERT_LOG(LITERT_INFO,
+                 "F6_NPU_FORCE_WEIGHT_SHARING: enabling weight sharing");
+      backend_options.SetEnableWeightSharing(true);
+    }
+  }
+"""
+
+OLD_WS_SUPPORT = """bool IsWeightSharingSupported() {
+#if defined(__x86_64__) || defined(_M_X64)
+"""
+
+NEW_WS_SUPPORT = """bool IsWeightSharingSupported() {
+  if (const char* env = std::getenv("F6_NPU_FORCE_HTP_WEIGHT_SHARING")) {
+    if (std::string(env) == "1") {
+      return true;
+    }
+  }
+#if defined(__x86_64__) || defined(_M_X64)
+"""
+
+OLD_WS_MAP = """  WeightSharingMap weight_sharing_map;
+  LiteRtContextHandleIdx next_context_handle_idx = 0;
+
+  const bool share_contexts = backend_options.GetEnableWeightSharing();
+  std::vector<QnnManager::ContextHandle> context_handles;
+"""
+
+NEW_WS_MAP = """  WeightSharingMap weight_sharing_map;
+  absl::flat_hash_map<uint64_t, LiteRtContextHandleIdx>
+      weight_sharing_fingerprint_map;
+  bool share_by_content = false;
+  if (const char* env = std::getenv("F6_NPU_SHARE_BY_CONTENT")) {
+    share_by_content = (std::string(env) == "1");
+  }
+  auto weight_fingerprint = [](absl::Span<const uint8_t> bytes) {
+    const uint8_t* data = bytes.data();
+    const size_t size = bytes.size();
+    uint64_t hash = 1469598103934665603ull ^ static_cast<uint64_t>(size);
+    const size_t sample = size < 128 ? size : 128;
+    for (size_t i = 0; i < sample; ++i) {
+      hash ^= data[i];
+      hash *= 1099511628211ull;
+    }
+    if (size > sample) {
+      for (size_t i = size - sample; i < size; ++i) {
+        hash ^= data[i];
+        hash *= 1099511628211ull;
+      }
+    }
+    return hash;
+  };
+  LiteRtContextHandleIdx next_context_handle_idx = 0;
+
+  const bool share_contexts = backend_options.GetEnableWeightSharing();
+  std::vector<QnnManager::ContextHandle> context_handles;
+"""
+
+OLD_WS_LOOKUP = """          if (input.IsConstant()) {
+            auto buffer_id = input.Weights().BufferId();
+            auto it = weight_sharing_map.find(buffer_id);
+            if (it != weight_sharing_map.end()) {
+              if (input.Weights().Bytes().size() >= largest_weight_size) {
+                context_handle_idx = it->second;
+                largest_weight_size = input.Weights().Bytes().size();
+              }
+            }
+          }
+"""
+
+NEW_WS_LOOKUP = """          if (input.IsConstant()) {
+            const auto bytes = input.Weights().Bytes();
+            if (share_by_content) {
+              if (bytes.size() >= 1024u * 1024u) {
+                const uint64_t fp = weight_fingerprint(bytes);
+                auto it = weight_sharing_fingerprint_map.find(fp);
+                if (it != weight_sharing_fingerprint_map.end() &&
+                    bytes.size() >= largest_weight_size) {
+                  context_handle_idx = it->second;
+                  largest_weight_size = bytes.size();
+                }
+              }
+            } else {
+              auto buffer_id = input.Weights().BufferId();
+              auto it = weight_sharing_map.find(buffer_id);
+              if (it != weight_sharing_map.end()) {
+                if (bytes.size() >= largest_weight_size) {
+                  context_handle_idx = it->second;
+                  largest_weight_size = bytes.size();
+                }
+              }
+            }
+          }
+"""
+
+OLD_WS_SET = """        if (input.IsConstant()) {
+          auto buffer_id = input.Weights().BufferId();
+          weight_sharing_map[buffer_id] = context_handle_idx;
+        }
+"""
+
+NEW_WS_SET = """        if (input.IsConstant()) {
+          auto buffer_id = input.Weights().BufferId();
+          if (share_by_content) {
+            const auto bytes = input.Weights().Bytes();
+            if (bytes.size() >= 1024u * 1024u) {
+              weight_sharing_fingerprint_map[weight_fingerprint(bytes)] =
+                  context_handle_idx;
+            }
+          } else {
+            weight_sharing_map[buffer_id] = context_handle_idx;
+          }
+        }
+"""
+
+OLD_BYTECODE_INDEX = """    result->byte_code_index[partition_idx] = context_handle_idx;
+"""
+
+NEW_BYTECODE_INDEX = """    result->byte_code_index[partition_idx] =
+        backend_options.GetEnableJustInTime() ? partition_idx
+                                              : context_handle_idx;
+"""
+
 OLD_GENERATE = """    result->context_bin.resize(next_context_handle_idx);
     for (int i = 0; i < next_context_handle_idx; ++i) {
       LITERT_LOG(LITERT_INFO, "%s", "Generating context binary");
@@ -153,6 +301,12 @@ def main() -> None:
         ("push_op block", OLD_PUSH, NEW_PUSH),
         ("compose block", OLD_COMPOSE, NEW_COMPOSE),
         ("generate block", OLD_GENERATE, NEW_GENERATE),
+        ("options override", OLD_OPTIONS, NEW_OPTIONS),
+        ("weight sharing support", OLD_WS_SUPPORT, NEW_WS_SUPPORT),
+        ("weight sharing map", OLD_WS_MAP, NEW_WS_MAP),
+        ("weight sharing lookup", OLD_WS_LOOKUP, NEW_WS_LOOKUP),
+        ("weight sharing set", OLD_WS_SET, NEW_WS_SET),
+        ("jit bytecode index", OLD_BYTECODE_INDEX, NEW_BYTECODE_INDEX),
     ):
         assert old in src, f"{name} not found"
         src = src.replace(old, new, 1)
