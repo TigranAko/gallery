@@ -49,7 +49,7 @@ KILL_LIMITS = {
     "pm": 55.0,
 }
 MIN_AVAILABLE_MB = 600
-MAX_RSS_MB = 3000
+MAX_RSS_MB = int(os.environ.get("F6_GUARD_MAX_RSS_MB", "3200"))
 MAX_LOG_MB = 150
 
 
