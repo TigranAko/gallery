@@ -318,13 +318,13 @@ NEW_HELPER = """void F6EvictModelFilePages() {
     unsigned long offset = 0;
     char perms[8] = {0};
     char path[2048] = {0};
-    int n = std::sscanf(line, "%lx-%lx %7s %lx %*s %*s %2047[^\n]",
+    int n = std::sscanf(line, "%lx-%lx %7s %lx %*s %*s %2047[^\\n]",
                         &start, &end, perms, &offset, path);
     if (n < 5) {
       continue;
     }
     char* p = path;
-    while (*p == ' ' || *p == '\t') {
+    while (*p == ' ' || *p == '\\t') {
       ++p;
     }
     if (*p != '/') {

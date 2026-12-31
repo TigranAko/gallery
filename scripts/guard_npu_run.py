@@ -46,7 +46,7 @@ KILL_LIMITS = {
     "nsp": 82.0,
     "gpu": 82.0,
     "cpu": 102.0,
-    "pm": 55.0,
+    "pm": 70.0,
 }
 MIN_AVAILABLE_MB = 600
 MAX_RSS_MB = int(os.environ.get("F6_GUARD_MAX_RSS_MB", "3200"))
@@ -179,7 +179,7 @@ def main() -> int:
     cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
     if not cmd:
         parser.error("missing command")
-    timeout = max(5, min(args.timeout, 300))
+    timeout = max(5, min(args.timeout, 600))
 
     # Pre-flight cool-down check.
     wait_start = time.time()
