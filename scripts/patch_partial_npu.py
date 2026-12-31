@@ -27,6 +27,10 @@ Optional experiment switches (all off by default):
   the same file offsets).
 - F6_NPU_FORCE_HTP_WEIGHT_SHARING=1: also request QNN HTP weight sharing on
   device (upstream enables the config only on x86-64 hosts).
+- F6_NPU_EVICT_WEIGHTS=1: after each partition is finalized, drop the
+  file-backed model weight pages from the process RSS with MADV_DONTNEED.
+  QNN copies the weights into its context during graph finalize, so the
+  mapping only causes avoidable RSS peaks (1.3+ GB) during compilation.
 
 The default budget is 384 MiB per NPU partition.  For experiments it can be
 overridden with F6_NPU_MAX_WEIGHTS_MB; production uses the compiled default.
@@ -265,6 +269,93 @@ NEW_BYTECODE_INDEX = """    result->byte_code_index[partition_idx] =
                                               : context_handle_idx;
 """
 
+
+OLD_COMPOSE_END = """    if (backend_options.GetEnableJustInTime()) {
+      auto jit_graph = std::make_unique<litert::qnn::QnnJitGraph>();
+      jit_graph->context_handle = context_handles[context_handle_idx].Get();
+      jit_graph->profile_handle =
+          context_handles[context_handle_idx].get_profile_handle();
+      jit_graph->graph_name = entry_point_name;
+      jit_graph->inputs = std::move(inputs);
+      jit_graph->outputs = std::move(outputs);
+      result->jit_graphs.push_back(std::move(jit_graph));
+    }
+  }
+"""
+
+NEW_COMPOSE_END = """    if (backend_options.GetEnableJustInTime()) {
+      auto jit_graph = std::make_unique<litert::qnn::QnnJitGraph>();
+      jit_graph->context_handle = context_handles[context_handle_idx].Get();
+      jit_graph->profile_handle =
+          context_handles[context_handle_idx].get_profile_handle();
+      jit_graph->graph_name = entry_point_name;
+      jit_graph->inputs = std::move(inputs);
+      jit_graph->outputs = std::move(outputs);
+      result->jit_graphs.push_back(std::move(jit_graph));
+    }
+    if (const char* evict_env = std::getenv("F6_NPU_EVICT_WEIGHTS");
+        evict_env != nullptr && std::string(evict_env) == "1") {
+      F6EvictModelFilePages();
+    }
+  }
+"""
+
+OLD_HELPER_ANCHOR = """::qnn::ContextConfigs BuildCompileContextConfigs(
+"""
+
+NEW_HELPER = """void F6EvictModelFilePages() {
+  // Drop clean page-cache pages for the model file.  The weights were already
+  // copied into QNN during graph finalize; keeping the file mapping resident
+  // only inflates RSS while the NEXT partition's weights are read.
+  FILE* maps = std::fopen("/proc/self/maps", "r");
+  if (maps == nullptr) {
+    return;
+  }
+  char line[4096];
+  while (std::fgets(line, sizeof(line), maps) != nullptr) {
+    unsigned long start = 0;
+    unsigned long end = 0;
+    unsigned long offset = 0;
+    char perms[8] = {0};
+    char path[2048] = {0};
+    int n = std::sscanf(line, "%lx-%lx %7s %lx %*s %*s %2047[^\n]",
+                        &start, &end, perms, &offset, path);
+    if (n < 5) {
+      continue;
+    }
+    char* p = path;
+    while (*p == ' ' || *p == '\t') {
+      ++p;
+    }
+    if (*p != '/') {
+      continue;
+    }
+    if (std::strstr(p, ".litertlm") == nullptr &&
+        std::strstr(p, ".tflite") == nullptr) {
+      continue;
+    }
+    if (end > start) {
+      ::madvise(reinterpret_cast<void*>(start), end - start,
+                MADV_DONTNEED);
+    }
+  }
+  std::fclose(maps);
+}
+
+::qnn::ContextConfigs BuildCompileContextConfigs(
+"""
+
+OLD_INCLUDE_ANCHOR = """#include <vector>
+"""
+
+NEW_INCLUDE = """#include <vector>
+
+#include <sys/mman.h>
+
+#include <cstdio>
+#include <cstring>
+"""
+
 OLD_GENERATE = """    result->context_bin.resize(next_context_handle_idx);
     for (int i = 0; i < next_context_handle_idx; ++i) {
       LITERT_LOG(LITERT_INFO, "%s", "Generating context binary");
@@ -307,6 +398,13 @@ def main() -> None:
         ("weight sharing lookup", OLD_WS_LOOKUP, NEW_WS_LOOKUP),
         ("weight sharing set", OLD_WS_SET, NEW_WS_SET),
         ("jit bytecode index", OLD_BYTECODE_INDEX, NEW_BYTECODE_INDEX),
+        ("compose end evict hook", OLD_COMPOSE_END, NEW_COMPOSE_END),
+    ):
+        assert old in src, f"{name} not found"
+        src = src.replace(old, new, 1)
+    for name, old, new in (
+        ("include for evict helper", OLD_INCLUDE_ANCHOR, NEW_INCLUDE),
+        ("evict helper", OLD_HELPER_ANCHOR, NEW_HELPER),
     ):
         assert old in src, f"{name} not found"
         src = src.replace(old, new, 1)
