@@ -85,6 +85,10 @@ jobs:
             litert-src/litert/vendors/qualcomm/compiler/qnn_compiler_plugin.cc
           grep -q "NPU weight budget" \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compiler_plugin.cc
+          python3 scripts/patch_shared_weight_names.py \
+            litert-src/litert/vendors/qualcomm/core/tensor_pool.cc
+          grep -q "F6_NPU_SHARED_WEIGHT_NAMES" \
+            litert-src/litert/vendors/qualcomm/core/tensor_pool.cc
           python3 scripts/patch_transpose_concat.py \
             litert-src/litert/vendors/qualcomm/compiler/qnn_compose_graph.cc
           grep -q "CommuteTransposeOverConcat" \
