@@ -1,4 +1,4 @@
-# Handoff: Qwen3.5-4B on Hexagon V73 NPU (`gallery_f6`)
+# Handoff: Poco F6 (SM8635) NPU - Gemma3-1B primary path (`gallery_f6`)
 
 This is the technical handoff for continuing the experimental `f6-npu` work in
 `/data/data/com.termux/files/home/gallery_f6`. Read [README.md](README.md),
@@ -6,7 +6,7 @@ This is the technical handoff for continuing the experimental `f6-npu` work in
 
 - [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) - hardware, runtime versions, pinned hashes,
   model/allowlist facts.
-- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D9).
+- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D10).
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - symptom-to-fix reference.
 - [docs/TESTING.md](docs/TESTING.md) - what CI checks and what still needs a device.
 
@@ -15,11 +15,16 @@ still require on-device or Termux validation.
 
 ## Goal and rules
 
-- Goal: get **Qwen3.5-4B `.litertlm`** compiling and running on the Poco F6 NPU (SM8635,
-  Hexagon V73, 4 MB VTCM, reported Android 16 / 12 GB), without breaking the existing
-  Gemma3-1B SRQ NPU path. Prefer generic `.litertlm` fixes over model-specific hacks.
-- Stable release only after compile, NPU chat, and benchmark are verified on the physical phone.
-  Build APKs only through GitHub Actions.
+- Primary goal: close upstream
+  [google-ai-edge/gallery issue #857](https://github.com/google-ai-edge/gallery/issues/857)
+  (NPU support for SM8635 / Poco F6) by validating the **Gemma3-1B SRQ** path
+  (`Gemma3-1B-IT_q8_srq_sm8635.litertlm`) on the Poco F6 NPU (SM8635, Hexagon V73, 4 MB VTCM,
+  reported Android 16 / 12 GB). Prefer generic `.litertlm` fixes over model-specific hacks.
+- Qwen3.5 SRQ work is experimental and secondary, is not required for issue #857, and is not
+  verified on device. Qwen3.5 SRQ NPU experiments have an unresolved CDSP subsystem restart
+  (SSR) / error 1003; do not let them block the Gemma3-1B path.
+- Stable release only after Gemma3-1B compile, NPU chat, and benchmark are verified on the
+  physical phone. Build APKs only through GitHub Actions.
 - Keep heavy logs and test runtimes outside git, under
   `/data/data/com.termux/files/home/npu-diag/`.
 - Do not add references to unrelated external runtime projects in the gallery repository. Keep
@@ -59,6 +64,9 @@ still require on-device or Termux validation.
   `app=1.0.23 (60) fork=f6-npu` alone does not distinguish them. Check the compile UI as well:
   beta.10 has the **Compile NPU model** dialog in the navigation drawer. Do not assume an
   over-install happened just because the version code matches.
+- Primary path for issue #857: **Gemma3-1B SRQ**. On-device beta.9/beta.10 verification remains
+  pending. Qwen3.5 SRQ is experimental/secondary, not required for issue #857, and unverified on
+  device (unresolved CDSP SSR/err 1003).
 
 ## Verified history vs open state
 
@@ -80,20 +88,25 @@ Verified in repository docs/CI/on-device diagnostics (details and links in
 - D9: Qwen3-1.7B and Qwen3.5-4B fail QNN prepare on the Maven plugin (on-device beta.10 reports
   recorded in `F6_NPU.md`); the baseline README lists Qwen3.5-2B as failing, but no exact per-op
   error is recorded in `F6_NPU.md`.
+- D10: Gemma3-1B SRQ is the primary path for issue #857. Qwen3.5 SRQ is experimental/secondary,
+  unverified on device, and has an unresolved CDSP SSR/err 1003.
 
-## Old local screenshots (not verification evidence)
+## Old local screenshots (historical observations, not evidence)
 
 Local screenshots under `/data/data/com.termux/files/home/npu-diag/app-screenshots/` (outside
 git) show older AI Chat sessions with Gemma3 and Qwen3-1.7B toggled between CPU and NPU,
 including both plausible and garbled Qwen NPU responses plus visible per-answer timings. They
-come from unspecified old builds and uncontrolled runs: do not treat them as beta.9/beta.10
-verification, on-device proof, or benchmark numbers. Re-verify any observation on the current
-APK with a recorded device/build/diagnostic report.
+are historical observations from unspecified old builds and uncontrolled runs, not evidence:
+do not treat them as beta.9/beta.10 verification, on-device proof, current verification results,
+or benchmark numbers. Re-verify any observation on the current APK with a recorded
+device/build/diagnostic report.
 
-## Qwen investigation notes
+## Qwen investigation notes (experimental/secondary)
 
-These notes come from the previous session and local `npu-diag` logs/runtimes. Re-verify them
-before relying on them:
+These notes are secondary research, not the primary path for issue #857. Qwen3.5 SRQ on NPU is
+experimental and not verified on device; Qwen3.5 SRQ NPU experiments have an unresolved CDSP
+subsystem restart (SSR) / error 1003. They come from the previous session and local `npu-diag`
+logs/runtimes; re-verify older notes before relying on them:
 
 1. **Maven plugin (beta.10)** compiles Gemma3-1B, but fails on Qwen:
    - Qwen3-1.7B fails on `q::QNN_RmsNorm` (`0x3ea`), `0 compiler plugins were applied
@@ -209,17 +222,27 @@ before relying on them:
 
 1. Read the current docs and check `git log --oneline -15` plus the two workflows
    (`build_android.yaml`, `build_qnn_plugin.yaml`) before changing anything.
-2. Collect the latest on-device reports/logs for Qwen3.5-4B (Maven plugin and source-built
-   plugin) and list failing ops/types/shapes/partitions; do not rely only on old summaries.
-3. Analyze the Qwen3.5-4B `.litertlm` graph structure (subgraphs, op types, especially
+2. Primary path for issue #857: complete on-device verification of **Gemma3-1B SRQ** on the
+   physical Poco F6 with beta.9/beta.10 (NPU compile, NPU chat quality, and benchmark). Record the
+   exact build, device, and diagnostic report; do not add benchmark numbers without a measured
+   run. Update docs only with verified results.
+3. Keep Qwen3.5 SRQ work experimental and secondary. It is not required for issue #857 and has
+   no verified on-device result; its NPU experiments have an unresolved CDSP subsystem restart
+   (SSR) / error 1003. Track and investigate that blocker separately without delaying the
+   Gemma3-1B path.
+4. If continuing the experimental Qwen work, collect the latest on-device reports/logs for
+   Qwen3.5-4B and Qwen3.5 SRQ (Maven plugin and source-built plugin) and list failing
+   ops/types/shapes/partitions; do not rely only on old summaries.
+5. Analyze the Qwen3.5-4B `.litertlm` graph structure (subgraphs, op types, especially
    `flat_from_vtcm`, `Concat`, `ElementWiseMultiply`/`Mul`, F32-weight FC, attention/rope,
    quantize) and check missing op builders or V73 TCM/tiling issues.
-4. Check `const_prop_parallel_threads=0` on Qwen3-1.7B if still relevant; apply findings to
+6. Check `const_prop_parallel_threads=0` on Qwen3-1.7B if still relevant; apply findings to
    Qwen3.5-4B. Run Qwen3.5-4B with a fresh cache and `MAX_NUM_TOKENS=128` under the guard and
    analyze the first real finalize/prepare failure.
-5. Fix the cheapest generic blockers first (QNN options, partitioning, minimal lowerings); do
+7. Fix the cheapest generic blockers first (QNN options, partitioning, minimal lowerings); do
    not add patches unless a Maven-plugin option cannot solve it more simply.
-6. After Qwen3.5-4B compiles/runs on NPU: verify answer quality and FC scales; run 128/512/1024
-   and a benchmark; re-verify Gemma3-1B SRQ; integrate only verified changes into the APK
-   workflow, bump `versionCode` (next beta.11), update `scripts/verify_f6_apk.py`, and update
-   `README.md`, `F6_NPU.md`, and the `docs/` pages.
+8. Only after the experimental Qwen model compiles/runs on NPU: verify answer quality and FC
+   scales, run 128/512/1024 and a benchmark, re-verify Gemma3-1B SRQ, integrate only verified
+   changes into the APK workflow, bump `versionCode` (next beta.11), update
+   `scripts/verify_f6_apk.py`, and update `README.md`, `F6_NPU.md`, and the `docs/` pages. Keep
+   Gemma3-1B SRQ as the primary release path.

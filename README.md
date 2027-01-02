@@ -12,6 +12,14 @@ An experimental fork of Google AI Edge Gallery that adds experimental Qualcomm H
 support for the **Poco F6 (SM8635)**. It is a beta-quality, single-device investigation, not a
 general-purpose NPU build of Gallery.
 
+**Primary path for closing upstream issue
+[#857](https://github.com/google-ai-edge/gallery/issues/857).** Work to close the SM8635 / Poco F6
+NPU support request targets the **Gemma3-1B SRQ** model
+(`Gemma3-1B-IT_q8_srq_sm8635.litertlm`). On-device beta.9/beta.10 verification of this path is
+still pending. Qwen3.5 SRQ work is experimental and secondary, is not required for issue #857,
+and is not verified on device; Qwen3.5 SRQ NPU experiments have an unresolved CDSP subsystem
+restart (SSR) / error 1003.
+
 ## Scope and status
 
 > **One tested target, not a universal NPU build.** This fork targets the Poco F6 (SM8635,
@@ -43,7 +51,10 @@ general-purpose NPU build of Gallery.
 
 - On-device verification of beta.9/beta.10 NPU compilation (expected 53 QNN contexts for
   Gemma3-1B SRQ with the patched Maven plugin), NPU chat quality, and the NPU benchmark is still
-  required.
+  required. Gemma3-1B SRQ remains the primary path for issue #857.
+- Qwen3.5 SRQ work is experimental and secondary, not required for issue #857, and not verified
+  on device. Qwen3.5 SRQ NPU experiments have an unresolved CDSP subsystem restart (SSR) / error
+  1003.
 - Benchmarks have **not** been measured in this repository. There is no `docs/BENCHMARKS.md`, and
   no throughput or latency numbers are claimed here.
 - NPU compilation of other `.litertlm` models fails in QNN prepare on the Maven plugin used by the
@@ -124,6 +135,7 @@ Key changes and their engineering decision records:
 | Compiler plugin patch rejecting `DynamicUpdateSlice` and cache v2 | [D7](docs/DECISIONS.md#d7-gemma3-kv-cache-corruption-and-dynamicupdateslice) |
 | **Compile NPU model** dialog in the navigation drawer | [D8](docs/DECISIONS.md#d8-beta10-compile-dialog) |
 | QNN prepare failures for Qwen models / experimental source-built plugin | [D9](docs/DECISIONS.md#d9-qwen-model-compile-failures) |
+| Primary path for issue #857: Gemma3-1B SRQ; Qwen3.5 SRQ experimental/secondary | [D10](docs/DECISIONS.md#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
 
 ## Quick start
 
@@ -206,6 +218,10 @@ Full manual verification criteria are in
   | `Qwen3.5-2B_int8.litertlm` | Reported as failing QNN prepare on the Maven plugin | The baseline README and handoff notes list it as failing; a specific per-op error code is not recorded in `F6_NPU.md`. |
   | `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` | Not for SM8635 | Precompiled contexts need 8 MB VTCM; SM8635 has 4 MB and fails with QNN context error `5005`. |
 
+- **Gemma3-1B SRQ is the primary path.** Qwen3.5 SRQ work is experimental and secondary, is not
+  required for issue #857, and is not verified on device. Qwen3.5 SRQ NPU experiments have an
+  unresolved CDSP subsystem restart (SSR) / error 1003. Use the Gemma3-1B SRQ path for primary
+  validation.
 - **Experimental source-built plugin is not in the APK.** `build_qnn_plugin.yaml` and the
   matching scripts build an experimental plugin from LiteRT `v2.5.0` with many additional
   patches. That artifact is not integrated into the release APK workflow and has no verified
@@ -227,7 +243,7 @@ Full manual verification criteria are in
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Engineering decision log: Problem -> Consequence -> Cause -> Fix -> Verification -> Conclusion, with an index table. |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Symptom/error text -> cause -> how to check -> what to do. |
 | [`docs/TESTING.md`](docs/TESTING.md) | What CI checks without a device, what must be verified manually, and the on-device checklist. |
-| [`HANDOFF.md`](HANDOFF.md) | Current technical handoff and open Qwen investigation notes. |
+| [`HANDOFF.md`](HANDOFF.md) | Current technical handoff: Gemma3-1B primary path and experimental Qwen investigation notes. |
 | [`docs/release-notes/v1.0.23-f6-npu-beta.1.md`](docs/release-notes/v1.0.23-f6-npu-beta.1.md), [`docs/release-notes/v1.0.23-f6-npu-beta.2.md`](docs/release-notes/v1.0.23-f6-npu-beta.2.md) | Early beta release notes; later beta history is recorded in [`F6_NPU.md`](F6_NPU.md#status). |
 
 ## Upstream and license
