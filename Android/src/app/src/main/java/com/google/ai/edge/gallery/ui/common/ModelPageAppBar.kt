@@ -438,12 +438,12 @@ fun TaskConfigDialog(
         val key = config.key.label
         val oldValue =
           convertValueToTargetType(
-            value = dialogInitialValues.getValue(key),
+            value = dialogInitialValues[key] ?: config.defaultValue,
             valueType = config.valueType,
           )
         val newValue =
           convertValueToTargetType(
-            value = curConfigValues.getValue(key),
+            value = curConfigValues[key] ?: dialogInitialValues[key] ?: config.defaultValue,
             valueType = config.valueType,
           )
         if (oldValue != newValue) {

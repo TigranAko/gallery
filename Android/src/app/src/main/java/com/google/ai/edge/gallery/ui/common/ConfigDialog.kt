@@ -78,6 +78,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -130,6 +131,7 @@ import com.google.ai.edge.gallery.data.Model
 import com.google.ai.edge.gallery.data.NumberSliderConfig
 import com.google.ai.edge.gallery.data.SegmentedButtonConfig
 import com.google.ai.edge.gallery.data.ValueType
+import com.google.ai.edge.gallery.data.populateMissingConfigValues
 import com.google.ai.edge.gallery.ui.modelmanager.ConfigAsrSectionUiState
 import com.google.ai.edge.gallery.ui.modelmanager.ConfigAudioLanguageDropdownUiState
 import com.google.ai.edge.gallery.ui.modelmanager.ConfigAudioModelDropdownItemUiState
@@ -203,6 +205,9 @@ fun ConfigDialog(
 ) {
   val values: SnapshotStateMap<String, Any> = remember {
     mutableStateMapOf<String, Any>().apply { putAll(initialValues) }
+  }
+  LaunchedEffect(configs, initialValues) {
+    populateMissingConfigValues(configs = configs, initialValues = initialValues, values = values)
   }
   val savedSystemPrompt = remember { curSystemPrompt }
   var systemPrompt by remember { mutableStateOf(curSystemPrompt) }
@@ -358,6 +363,11 @@ fun ConfigDialog(
 
           Button(
             onClick = {
+              populateMissingConfigValues(
+                configs = configs,
+                initialValues = initialValues,
+                values = values,
+              )
               Log.d(TAG, "Values from dialog: $values")
               onOk(values.toMap(), savedSystemPrompt, systemPrompt)
             }

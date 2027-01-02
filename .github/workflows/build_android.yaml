@@ -110,6 +110,7 @@ jobs:
           ./gradlew :app:testReleaseUnitTest
           --tests '*F6NpuAllowlistTest*'
           --tests '*F6NpuAcceleratorOverrideTest*'
+          --tests '*F6NpuConfigDialogValuesTest*'
           --stacktrace
       - name: Verify F6 NPU APK payload
         run: |

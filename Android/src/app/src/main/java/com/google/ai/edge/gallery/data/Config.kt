@@ -520,3 +520,24 @@ fun getConfigValueString(value: Any, config: Config): String {
   }
   return strNewValue
 }
+
+/**
+ * Populates [values] with every config key in [configs] that is not already present.
+ *
+ * Missing keys take their value from [initialValues] when available, otherwise from
+ * [Config.defaultValue]. Existing entries in [values] are left untouched so user edits are
+ * preserved. This keeps the dialog values consistent with configs added asynchronously after the
+ * dialog was composed.
+ */
+internal fun populateMissingConfigValues(
+  configs: List<Config>,
+  initialValues: Map<String, Any>,
+  values: MutableMap<String, Any>,
+) {
+  for (config in configs) {
+    val key = config.key.label
+    if (!values.containsKey(key)) {
+      values[key] = initialValues[key] ?: config.defaultValue
+    }
+  }
+}
