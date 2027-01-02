@@ -23,6 +23,7 @@ Related documents: [README](../README.md) | [BENCHMARKS](BENCHMARKS.md) |
 | Where is NPU compilation in the UI? | Since beta.10 it is the **Compile NPU model** dialog in the navigation drawer. | [D8](#d8-beta10-compile-dialog) |
 | Qwen models fail in QNN prepare on the Maven plugin | Known limitation of the current APK plugin; a source-built plugin workflow exists but is not integrated. | [D9](#d9-qwen-model-compile-failures) |
 | What is the main path for SM8635/Poco F6 NPU support (upstream issue #857)? | Gemma3-1B SRQ is the primary path; beta.9/beta.10 compile and chat observed on one Poco F6; no controlled benchmark yet; Qwen3.5 SRQ is experimental/secondary and unverified. | [D10](#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
+| A LiteRT-LM `.litertlm` model declares only GPU/CPU (`supports_npu=false`), how can it offer NPU? | On SM8635 only, add NPU as an extra opt-in accelerator appended to the declared list; keep NPU non-default and preserve order/visionAccelerator. | [D11](#d11-sm8635-runtime-npu-override-for-litert-lm-models) |
 
 ## D1 SM8635 VTCM mismatch
 
@@ -399,3 +400,64 @@ does not change app code, the allowlist, or build workflows.
 make beta.9/beta.10 verification or release decisions depend on Qwen3.5 SRQ. Keep Qwen support
 experimental and secondary until it is integrated, verified on device, and covered by automated
 APK checks.
+
+## D11 SM8635 runtime NPU override for LiteRT-LM models
+
+**Problem.** LiteRT-LM `.litertlm` models such as `Gemma-4-E2B-it` declare
+`accelerators=GPU/CPU` and `supports_npu=false` in the allowlist. In the beta.10 app, AI Chat
+settings for Gemma-4-E2B-it offer only GPU and CPU, yet **Compile NPU model** allows compiling the
+same model on the Poco F6. The current fork beta.10 allowlist
+(`model_allowlists/1_0_23.json`) includes Gemma-4-E2B-it with `accelerators: gpu,cpu`, and the app
+fetches the allowlist from the fork's `f6-npu` branch; the Hugging Face model file is public.
+
+**Consequence.** Model metadata that only declares GPU/CPU can hide the SM8635 NPU as an opt-in
+accelerator even when the patched stack can compile the model for the NPU. The compile dialog and
+AI Chat settings can also disagree about whether NPU is available.
+
+**Cause.** The allowlist describes upstream accelerator declarations, not what this fork's
+SM8635 native stack can compile. The compile dialog lists downloaded/imported `.litertlm` models
+independently of the declared accelerator list, while chat settings follow the declared list.
+
+**Fix (fork decision).** On SM8635 only, the fork adds NPU as an extra, opt-in accelerator for all
+LiteRT-LM `.litertlm` models (both allowlist models and imported models):
+- Append NPU at the end of the accelerator list so the existing order/default accelerator and
+  `visionAccelerator` are preserved.
+- Never make NPU the default through this override; models already declaring NPU keep their
+  declared order.
+- In the **Compile NPU model** dialog, label models made eligible by this F6 override as
+  `NPU allowed (F6 override)` rather than `NPU not declared`.
+- Leave other SoCs unchanged; they are out of scope.
+- The override is applied at runtime rather than by editing `model_allowlists/1_0_23.json`. The
+  NPU cache is per-device and is not shipped in the APK; users must compile locally via
+  **Compile NPU model**.
+
+**Verification (compile/cache only so far).** The supporting on-device observations are two beta.10
+reports for
+Gemma-4-E2B-it (Poco F6, SM8635, `f6_patch=loaded+options_shim`, LiteRT-LM 0.21.0, LiteRT NPU
+2.5.0, QNN 2.53.0, `max_tokens=4000`, model path under
+`Android/data/.../Gemma_4_E2B_it/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm`,
+`target_size_bytes=2588147712`):
+- First JIT compile report
+  `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
+  `elapsed_ms=100995` (~101 s), `elapsed_engine_ms=100163`, `success=true`, 1 compiler plugin,
+  4 QNN contexts, 4 context binaries; cache 5 files total, 3,242 MB total (4 new files, 1,325 MB),
+  `cache_bytes=3398738448`, `cache_files_total=5`, `new_cache_files=4`.
+- Cache hit report
+  `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
+  `elapsed_ms=59747` (~60 s), `elapsed_engine_ms=58901`, `success=true`, `new_cache_files=0`,
+  `cache_files_total=5`; message: LiteRT loaded the compiled model without recompiling.
+- The aborted report
+  `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
+  is not a successful measurement and is not counted.
+- The reports show the model declares `accelerators=GPU/CPU supports_npu=false`, so AI Chat
+  settings offered only GPU/CPU while **Compile NPU model** still compiled it.
+- These are observed compile/cache timings only, not token throughput or generation benchmarks.
+  Behavior is verified only as compile/cache so far and is experimental; on-device inference for
+  Gemma-4-E2B-it is not yet verified.
+
+**Conclusion.** Adopt the SM8635-only opt-in runtime NPU override under the constraints above:
+append NPU without changing the default or `visionAccelerator`, keep models that declare NPU in
+their existing order, and show `NPU allowed (F6 override)` in the compile dialog for models made
+eligible by the override. Treat Gemma-4-E2B-it and other override-only models as experimental
+compile/cache results until on-device inference is verified; keep the validated Gemma3-1B SRQ path
+as the primary NPU path.

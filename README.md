@@ -64,13 +64,31 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   `933ebef00147fd9cc254133fbf452ce71a865c7aa9011b724e86a27dee5e8888`). The branch also contains
   experimental source-built QNN compiler plugin tooling and workflows that are **not** integrated
   into the APK build.
+- On-device beta.10 Gemma-4-E2B-it NPU compile/cache observations (2027-01-02) are recorded in
+  local `Downloads` reports outside git: first JIT compile in 100,995 ms (~101 s; 1 compiler
+  plugin, 4 QNN contexts, 4 context binaries; 4 new cache files, 1,325 MB; 5 cache files total,
+  3,398,738,448 bytes / 3,242 MB) and a cache hit in 59,747 ms (~60 s; `new_cache_files=0`, 5
+  cache files). These are observed compile/cache timings, not token throughput or generation
+  benchmarks. The model declares `accelerators=GPU/CPU`, `supports_npu=false`; AI Chat settings
+  offer only GPU/CPU, yet **Compile NPU model** allows compiling it. The fork beta.10 allowlist
+  includes Gemma-4-E2B-it with `accelerators: gpu,cpu`, the app fetches the allowlist from the
+  fork's `f6-npu` branch, and the Hugging Face file is public. The NPU cache is per-device and
+  not shipped in the APK. On-device inference for Gemma-4-E2B-it is not yet verified. See
+  [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models).
 
 **Still pending or unverified**
 
 - No controlled benchmark has been run. Only observed UI latencies (2.6-4.7 s NPU vs 1.4-1.5 min
-  CPU on short Russian prompts) and two compile reports are recorded; there are no token counts,
-  repeated trials, tokens/s, thermal, memory, or long-prompt measurements. See
-  [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+  CPU on short Russian prompts) and compile/cache reports are recorded; there are no token counts,
+  repeated trials, tokens/s, thermal, memory, or long-prompt measurements. The Gemma-4-E2B-it
+  JIT/cache-hit timings are observed compile/cache timings, not token throughput or generation
+  benchmarks. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+- On-device inference for Gemma-4-E2B-it and other models made eligible only by the SM8635 runtime
+  NPU override is not yet verified; only compile/cache behavior has been observed, and it remains
+  experimental. The override decision (SM8635 only, extra opt-in NPU appended without changing the
+  default or `visionAccelerator`, models already declaring NPU keep their order, compile dialog
+  label `NPU allowed (F6 override)`, other SoCs unchanged) is recorded in
+  [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models).
 - On-device evidence covers one device/firmware (Poco F6, SM8635, reported Android 16 / 12 GB RAM)
   and short prompts. Other devices, firmware, longer prompts, and sustained generation are not
   verified. Gemma3-1B SRQ remains the primary path for issue #857.
@@ -159,6 +177,7 @@ Key changes and their engineering decision records:
 | **Compile NPU model** dialog in the navigation drawer | [D8](docs/DECISIONS.md#d8-beta10-compile-dialog) |
 | QNN prepare failures for Qwen models / experimental source-built plugin | [D9](docs/DECISIONS.md#d9-qwen-model-compile-failures) |
 | Primary path for issue #857: Gemma3-1B SRQ; Qwen3.5 SRQ experimental/secondary | [D10](docs/DECISIONS.md#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
+| SM8635-only opt-in runtime NPU override for all LiteRT-LM `.litertlm` models (non-default, preserves order/visionAccelerator) | [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models) |
 
 ## Quick start
 
@@ -206,6 +225,11 @@ See [docs/TESTING.md](docs/TESTING.md) for what CI verifies without a device.
    beta.9 report), and about 2 GB of cache files in `files/npu_compile_cache_v2`; `No compiler
    library dir set` or plugin failures are treated as failures. On subsequent starts the report
    should show a cache hit, as in the beta.10 report (6,422 ms, `cached_model_hit=true`).
+   The same dialog also compiles Gemma-4-E2B-it on the Poco F6: beta.10 on-device reports show a
+   first JIT compile in ~101 s (4 QNN contexts, 4 context binaries) and a cache hit in ~60 s,
+   even though the model declares only GPU/CPU. This is compile/cache evidence only; on-device
+   inference for Gemma-4-E2B-it is not yet verified, and the NPU cache is per-device and must be
+   compiled locally.
 4. In the model settings choose the **NPU** accelerator, start a chat, and test short and long
    prompts. Expected NPU chat report signals include `f6_patch=loaded+options_shim`, no
    `Failed to find Qualcomm options in LiteRtOptions`, and correct answers (not beta.8
@@ -245,6 +269,7 @@ Full manual verification criteria are in
   | `Qwen3.5-4B_int8.litertlm` | Fails QNN prepare on the Maven plugin | Beta.10 report: `qnn_partition_1` failed on `q::flat_from_vtcm` (`0x3ea`); may not fit a 12 GB phone as an on-device JIT compile. |
   | `Qwen3.5-2B_int8.litertlm` | Reported as failing QNN prepare on the Maven plugin | The baseline README and handoff notes list it as failing; a specific per-op error code is not recorded in `F6_NPU.md`. |
   | `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` | Not for SM8635 | Precompiled contexts need 8 MB VTCM; SM8635 has 4 MB and fails with QNN context error `5005`. |
+  | `gemma-4-E2B-it.litertlm` (2,588,147,712 bytes) | Compile/cache observed on beta.10; on-device inference not verified | Declares `accelerators=GPU/CPU`, `supports_npu=false`; AI Chat settings offer GPU/CPU only, but **Compile NPU model** allows compiling it. First JIT compile 100,995 ms (~101 s; 4 QNN contexts, 4 context binaries), cache hit 59,747 ms (~60 s), 5 cache files / 3,398,738,448 bytes (3,242 MB). Compile/cache timings only, not a benchmark. See [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models). |
 
 - **Gemma3-1B SRQ is the primary path.** Qwen3.5 SRQ work is experimental and secondary, is not
   required for issue #857, and is not verified on device. Qwen3.5 SRQ NPU experiments have an
@@ -273,7 +298,7 @@ Full manual verification criteria are in
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Engineering decision log: Problem -> Consequence -> Cause -> Fix -> Verification -> Conclusion, with an index table. |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Symptom/error text -> cause -> how to check -> what to do. |
 | [`docs/TESTING.md`](docs/TESTING.md) | What CI checks without a device, what must be verified manually, and the on-device checklist. |
-| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Observed beta.9/beta.10 on-device UI latencies and compile reports, with explicit non-benchmark limitations. |
+| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Observed beta.9/beta.10 on-device UI latencies, Gemma3-1B compile reports, and Gemma-4-E2B-it compile/cache reports, with explicit non-benchmark limitations. |
 | [`HANDOFF.md`](HANDOFF.md) | Current technical handoff: Gemma3-1B primary path and experimental Qwen investigation notes. |
 | [`docs/release-notes/v1.0.23-f6-npu-beta.1.md`](docs/release-notes/v1.0.23-f6-npu-beta.1.md), [`docs/release-notes/v1.0.23-f6-npu-beta.2.md`](docs/release-notes/v1.0.23-f6-npu-beta.2.md) | Early beta release notes; later beta history is recorded in [`F6_NPU.md`](F6_NPU.md#status). |
 

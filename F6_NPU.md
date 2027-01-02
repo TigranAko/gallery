@@ -96,6 +96,16 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   - `engine.initialize()` returning is not treated as success on its own: if logcat contains
     `No compiler library dir set` or the compiler plugin applied 0 plugins without QNN contexts
     or a cache hit, the compile is reported as failed because the model would run on the CPU.
+  - Fork decision ([D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models)):
+    on SM8635 only, the fork adds NPU as an extra, opt-in accelerator for all LiteRT-LM
+    `.litertlm` models (allowlist and imported), appended at the end so the existing order/default
+    accelerator and `visionAccelerator` are preserved. NPU is never made the default by this
+    override, models that already declare NPU keep their declared order, and other SoCs are
+    unchanged and out of scope. Under this decision the **Compile NPU model** dialog labels models
+    made eligible by the F6 override as `NPU allowed (F6 override)` rather than
+    `NPU not declared`. NPU caches are per-device and not shipped in the APK; users must compile
+    locally with **Compile NPU model**. Only compile/cache behavior has been observed so far; it
+    is experimental, and on-device inference for Gemma-4-E2B-it is not yet verified.
   - Close other heavy apps before compiling. A 1B SRQ JIT compile can use several GB of RAM and take
     minutes.
 - SRQ / Q8 model pipeline scripts live in [`scripts/`](scripts/):
@@ -146,6 +156,21 @@ is in [docs/DECISIONS.md](docs/DECISIONS.md).
   creates QNN contexts; the same log signals are now checked in-app.
 - Keep other heavy apps closed while compiling. A full 1B compile can consume ~9 GB RAM/IOVA,
   causing the Android low-memory killer to terminate background apps.
+- **Gemma-4-E2B-it model availability nuance.** The fork beta.10 allowlist
+  (`model_allowlists/1_0_23.json`) includes Gemma-4-E2B-it (`gemma-4-E2B-it.litertlm`,
+  2,588,147,712 bytes) with `accelerators: gpu,cpu` and `visionAccelerator: gpu`; the app fetches
+  the allowlist from the fork's `f6-npu` branch, and the Hugging Face file is public. The model
+  declares `accelerators=GPU/CPU` and `supports_npu=false`, and AI Chat settings offer only GPU and
+  CPU, yet **Compile NPU model** allows compiling it. On the Poco F6 (SM8635,
+  `f6_patch=loaded+options_shim`, LiteRT-LM 0.21.0, LiteRT NPU 2.5.0, QNN 2.53.0), observed
+  beta.10 compile/cache reports show the first JIT compile in 100,995 ms (~101 s,
+  `elapsed_engine_ms=100,163`) with 1 compiler plugin, 4 QNN contexts and 4 context binaries,
+  creating 4 new cache files (1,325 MB) in a 5-file, 3,398,738,448-byte (~3,242 MB) cache; a rerun
+  hit the cache in 59,747 ms (~60 s, `elapsed_engine_ms=58,901`) with `new_cache_files=0` and
+  `cache_files_total=5`. These are observed compile/cache timings, not token throughput or
+  generation benchmarks; on-device inference for Gemma-4-E2B-it is not yet verified. The NPU cache
+  is per-device and not shipped in the APK. See [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models)
+  for the SM8635-only opt-in override decision and [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 - Qwen3.5 SRQ on NPU is experimental and secondary, not required for issue #857, and not verified
   on device; its NPU experiments have an unresolved CDSP subsystem restart (SSR) / error 1003. A
   4B model (e.g. Qwen3.5-4B) still has no ready-made SM8635 NPU artifact and may not fit a 12 GB
@@ -168,8 +193,9 @@ symptom-specific fixes see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 ## Automated checks (no device required)
 
 See [docs/TESTING.md -> Automated checks](docs/TESTING.md#automated-checks-no-device) for what
-`build_android.yaml`, `F6NpuAllowlistTest`, and `scripts/verify_f6_apk.py` check. These checks
-validate packaging/configuration, but they cannot execute the Hexagon DSP. Real on-device NPU
+`build_android.yaml`, `F6NpuAllowlistTest`, `F6NpuAcceleratorOverrideTest`, and
+`scripts/verify_f6_apk.py` check. These checks validate packaging/configuration and the SM8635
+runtime override helper logic, but they cannot execute the Hexagon DSP. Real on-device NPU
 verification is still required.
 
 ## Status
@@ -332,6 +358,27 @@ verification is still required.
       fell back to CPU/GPU (report `20261227-183144-npu-compile-failed`).
     - `Qwen3.5-4B_int8.litertlm`: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` failed on
       `q::flat_from_vtcm` (`0x3ea`) and fell back to CPU (report `20261227-183641-npu-compile-aborted`).
+  - On-device beta.10 Gemma-4-E2B-it NPU compile/cache observations (2027-01-02, report
+    `app=1.0.23 (60) fork=f6-npu`, Poco F6, SM8635, `f6_patch=loaded+options_shim`, `max_tokens=4000`,
+    model target name `Gemma-4-E2B-it`, target size 2,588,147,712 bytes):
+    - JIT compile report
+      `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
+      `success=true`, `elapsed_ms=100995` (~101 s), `elapsed_engine_ms=100163`, 1 compiler plugin,
+      4 QNN contexts, 4 context binaries, cache 5 files / 3,242 MB total (4 new files, 1,325 MB),
+      `cache_bytes=3398738448`, `cache_files_total=5`, `new_cache_files=4`.
+    - Cache hit report
+      `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
+      `success=true`, `elapsed_ms=59747` (~60 s), `elapsed_engine_ms=58901`, `new_cache_files=0`,
+      `cache_files_total=5`; LiteRT loaded the compiled model without recompiling.
+    - The aborted report
+      `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
+      is not a successful measurement.
+    - The model declares `accelerators=GPU/CPU supports_npu=false`, and AI Chat settings offer
+      only GPU/CPU, while **Compile NPU model** allows compiling it. These are observed
+      compile/cache timings only, not token throughput or generation benchmarks; on-device
+      inference for Gemma-4-E2B-it is not yet verified. The SM8635-only opt-in override decision is
+      recorded in
+      [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models).
   - Termux experiments (beta.10 series commits `19442f96`..`fafee625` and later source-built
     plugin commits on the branch) build a source-built QNN compiler plugin from LiteRT `v2.5.0`
     with DUS/Select/CumSum/RMSNorm/Concat lowerings and a matching source-built `libLiteRt.so`;

@@ -6,7 +6,7 @@ This is the technical handoff for continuing the experimental `f6-npu` work in
 
 - [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) - hardware, runtime versions, pinned hashes,
   model/allowlist facts.
-- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D10).
+- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D11).
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - symptom-to-fix reference.
 - [docs/TESTING.md](docs/TESTING.md) - what CI checks and what still needs a device.
 
@@ -72,6 +72,20 @@ still require on-device or Termux validation.
   [BENCHMARKS](docs/BENCHMARKS.md)); a controlled benchmark, longer prompts, and other
   devices/firmware remain pending. Qwen3.5 SRQ is experimental/secondary, not required for issue
   #857, and unverified on device (unresolved CDSP SSR/err 1003).
+- Gemma-4-E2B-it NPU compile/cache observations (beta.10, 2027-01-02) are recorded in local
+  `Downloads` reports: first JIT compile in 100,995 ms (~101 s; 1 compiler plugin, 4 QNN contexts,
+  4 context binaries, 4 new cache files / 1,325 MB in a 5-file 3,398,738,448-byte / 3,242 MB
+  cache) and a cache hit in 59,747 ms (~60 s; `new_cache_files=0`). These are observed
+  compile/cache timings, not token throughput or generation benchmarks; on-device inference for
+  Gemma-4-E2B-it is not yet verified. The model declares `accelerators=GPU/CPU`,
+  `supports_npu=false`, and AI Chat settings offer only GPU/CPU while **Compile NPU model** can
+  compile it. Fork decision
+  [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models): on SM8635 only,
+  add NPU as an extra opt-in accelerator appended at the end of the list for all LiteRT-LM
+  `.litertlm` models (allowlist and imported), never default and preserving existing order/default
+  and `visionAccelerator`; models already declaring NPU keep their order; the compile dialog labels
+  F6-override-eligible models `NPU allowed (F6 override)` rather than `NPU not declared`; other
+  SoCs are unchanged/out of scope.
 
 ## Verified history vs open state
 
@@ -104,6 +118,16 @@ Verified in repository docs/CI/on-device diagnostics (details and links in
   short-prompt chat are recorded; controlled benchmark and broader validation are still pending.
   Qwen3.5 SRQ is experimental/secondary, unverified on device, and has an unresolved CDSP
   SSR/err 1003.
+- D11: SM8635-only runtime NPU override decision for all LiteRT-LM `.litertlm` models (allowlist
+  and imported): append NPU as an extra opt-in accelerator, never default, preserving order/default
+  and `visionAccelerator`; models that already declare NPU keep their order; compile dialog labels
+  override-eligible models `NPU allowed (F6 override)`; other SoCs unchanged. Verified only as
+  compile/cache so far: beta.10 Gemma-4-E2B-it reports
+  `20270102-162135-npu-compile` (JIT, 100,995 ms, 4 QNN contexts, 4 context binaries) and
+  `20270102-162455-npu-compile` (cache hit, 59,747 ms, `new_cache_files=0`, 5 cache files);
+  `20270102-162255-npu-compile-aborted` is an aborted report and not a successful measurement.
+  Inference for Gemma-4-E2B-it is not yet verified; the cache is per-device and not shipped in the
+  APK.
 
 ## Local screenshots (outside git)
 
@@ -249,22 +273,26 @@ logs/runtimes; re-verify older notes before relying on them:
    F6 (CPU and NPU, repeated trials, token counts, long prompts, thermal/memory) and validate
    other firmware/devices if claiming broader support. Do not add benchmark numbers without a
    measured run; update docs only with verified results.
-3. Keep Qwen3.5 SRQ work experimental and secondary. It is not required for issue #857 and has
+3. For D11 (SM8635-only opt-in NPU override), verify on-device inference for Gemma-4-E2B-it and
+   other override-only `.litertlm` models, confirm NPU remains opt-in/non-default with accelerator
+   order and `visionAccelerator` preserved, and check the compile dialog label
+   `NPU allowed (F6 override)`. Only compile/cache is verified so far; these are not benchmarks.
+4. Keep Qwen3.5 SRQ work experimental and secondary. It is not required for issue #857 and has
    no verified on-device result; its NPU experiments have an unresolved CDSP subsystem restart
    (SSR) / error 1003. Track and investigate that blocker separately without delaying the
    Gemma3-1B path.
-4. If continuing the experimental Qwen work, collect the latest on-device reports/logs for
+5. If continuing the experimental Qwen work, collect the latest on-device reports/logs for
    Qwen3.5-4B and Qwen3.5 SRQ (Maven plugin and source-built plugin) and list failing
    ops/types/shapes/partitions; do not rely only on old summaries.
-5. Analyze the Qwen3.5-4B `.litertlm` graph structure (subgraphs, op types, especially
+6. Analyze the Qwen3.5-4B `.litertlm` graph structure (subgraphs, op types, especially
    `flat_from_vtcm`, `Concat`, `ElementWiseMultiply`/`Mul`, F32-weight FC, attention/rope,
    quantize) and check missing op builders or V73 TCM/tiling issues.
-6. Check `const_prop_parallel_threads=0` on Qwen3-1.7B if still relevant; apply findings to
+7. Check `const_prop_parallel_threads=0` on Qwen3-1.7B if still relevant; apply findings to
    Qwen3.5-4B. Run Qwen3.5-4B with a fresh cache and `MAX_NUM_TOKENS=128` under the guard and
    analyze the first real finalize/prepare failure.
-7. Fix the cheapest generic blockers first (QNN options, partitioning, minimal lowerings); do
+8. Fix the cheapest generic blockers first (QNN options, partitioning, minimal lowerings); do
    not add patches unless a Maven-plugin option cannot solve it more simply.
-8. Only after the experimental Qwen model compiles/runs on NPU: verify answer quality and FC
+9. Only after the experimental Qwen model compiles/runs on NPU: verify answer quality and FC
    scales, run 128/512/1024 and a benchmark, re-verify Gemma3-1B SRQ, integrate only verified
    changes into the APK workflow, bump `versionCode` (next beta.11), update
    `scripts/verify_f6_apk.py`, and update `README.md`, `F6_NPU.md`, and the `docs/` pages. Keep

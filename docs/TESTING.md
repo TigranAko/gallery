@@ -8,9 +8,13 @@ The primary path for upstream
 (NPU support for SM8635 / Poco F6) is the **Gemma3-1B SRQ** model
 (`Gemma3-1B-IT_q8_srq_sm8635.litertlm`). On-device beta.9/beta.10 compile and chat evidence for
 that path is recorded in local reports/screenshots outside git; a controlled benchmark and
-longer-prompt/other-firmware validation remain pending. Qwen3.5 SRQ on NPU is experimental and
-secondary, is not required for issue #857, and remains unverified on device; its NPU experiments
-have an unresolved CDSP subsystem restart (SSR) / error 1003.
+longer-prompt/other-firmware validation remain pending. Beta.10 also has on-device
+Gemma-4-E2B-it NPU compile/cache observations (first JIT compile 100,995 ms, cache hit 59,747 ms,
+4 QNN contexts, 5 cache files / 3,398,738,448 bytes); these are compile/cache timings only, not
+token throughput or generation benchmarks, and on-device inference for Gemma-4-E2B-it is not yet
+verified. Qwen3.5 SRQ on NPU is experimental and secondary, is not required for issue #857, and
+remains unverified on device; its NPU experiments have an unresolved CDSP subsystem restart (SSR)
+/ error 1003.
 
 Related documents: [README](../README.md) | [BENCHMARKS](BENCHMARKS.md) |
 [DEVICE_NOTES](DEVICE_NOTES.md) | [DECISIONS](DECISIONS.md) |
@@ -65,14 +69,19 @@ Steps:
 4. **Build release APK.** Runs `./gradlew assembleRelease`; packaging is `arm64-v8a` only, with
    `jniLibs.useLegacyPackaging = true` so native libraries are compressed and extracted to
    `nativeLibraryDir`.
-5. **Allowlist unit test.** Runs
-   `./gradlew :app:testReleaseUnitTest --tests '*F6NpuAllowlistTest*'`. The test parses the real
-   `model_allowlists/1_0_23.json` and asserts:
+5. **NPU unit tests.** Runs
+   `./gradlew :app:testReleaseUnitTest --tests '*F6NpuAllowlistTest*' --tests '*F6NpuAcceleratorOverrideTest*'`.
+   `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json` and asserts:
    - `Gemma3-1B-IT NPU` exists with `accelerators = "npu"` and
      `deviceRequirement = "qualcomm_hexagon_v73"`.
    - `sm8550` still maps to the ModelScope Q4 model (size 690,143,232).
    - `sm8635` maps to the GitHub Release SRQ model (size 1,024,721,184), not the SM8550 URL.
    - `qualcomm_hexagon_v73` accepts `sm8635` and `sm8550` and rejects an unrelated Tensor device.
+   `F6NpuAcceleratorOverrideTest` covers the SM8635-only runtime override helper: NPU is appended
+   for `.litertlm` LiteRT-LM LLM models, existing order/default is preserved, models already
+   declaring NPU keep their order without duplication, and non-F6 devices, non-LiteRT-LM
+   runtimes, non-LLM models, and non-`.litertlm` filenames are unchanged. It checks helper logic
+   only; on-device inference for override-eligible models is not automated.
 6. **Verify APK payload.** Runs `scripts/verify_f6_apk.py app-release.apk`, which checks:
    - ZIP integrity and required entries (`AndroidManifest.xml`, `resources.arsc`, `classes.dex`).
    - Exact size and SHA-256 for the nine pinned native libraries in
@@ -132,7 +141,7 @@ behavior.
   Current output:
 
   ```text
-  Checked 10 Markdown files, 153 relative links, 63 anchors.
+  Checked 10 Markdown files, 166 relative links, 75 anchors.
   Unicode scan: 10 Markdown files + docs/scripts/check_links.py: OK (ASCII only; no control or bidi characters).
   OK: all relative links and anchors resolve.
   ```
@@ -147,8 +156,9 @@ behavior.
 | Exported dispatch/compiler interfaces and helper symbols | On-device memory, thermal behavior, LMK survival |
 | Deflated native libraries, arm64-v8a only, `libLiteRt.so` present | Firmware/SELinux compatibility (kernel audit `avc: denied` is not collected by app-only logcat) |
 | Manifest `extractNativeLibs="true"`, application ID, signing check | Actual model download and import in the app UI |
-| Model release assembly size/SHA-256 (manual workflow) | Controlled benchmark throughput/latency (not run; observed UI latency only) |
+| Model release assembly size/SHA-256 (manual workflow) | Controlled benchmark throughput/latency (not run; observed UI latency and compile/cache timings only) |
 | Source-built plugin compilation when manually dispatched | Qwen model NPU compile/chat (experimental/secondary; beta.10 failures; Qwen3.5 SRQ unverified with unresolved CDSP SSR/err 1003) |
+| Compile reports for Gemma-3/Gemma-4 record successful QNN compile/cache only | Gemma-4-E2B-it on-device NPU inference and SM8635-only runtime override behavior (compile/cache observed; inference not verified) |
 
 ## On-device verification checklist
 
@@ -168,6 +178,7 @@ required for issue #857, and is unverified on device (unresolved CDSP SSR/err 10
 | 6. Run benchmark on NPU | Benchmark completes without errors; record exact device/firmware/build and numbers | **No controlled benchmark measured**; observed UI latencies and compile reports are in [BENCHMARKS](BENCHMARKS.md). |
 | 7. Save diagnostics | `Downloads/gallery-f6-diagnostics-*.txt` has device info, library hashes, compile signals/journal, logcat | Mechanism implemented and documented; attach report when reporting results. Compile reports recorded for beta.9 and beta.10. |
 | 8. Optional experimental/secondary: Qwen models (not required for issue #857) | Expected current result: compile fails in QNN prepare on Maven plugin; Qwen3.5 SRQ NPU experiments are unverified with unresolved CDSP SSR/err 1003 | Beta.10 failures recorded for Qwen3-1.7B and Qwen3.5-4B; baseline README lists Qwen3.5-2B as failing (no per-op report in `F6_NPU.md`); source-built plugin not integrated. Keep Gemma3-1B SRQ as the primary path. |
+| 9. Experimental: Gemma-4-E2B-it NPU compile/cache and SM8635-only override (D11) | **Compile NPU model** compiles Gemma-4-E2B-it; reports show first JIT compile and cache hit; AI Chat NPU inference, if offered by the override, is not yet verified | Beta.10 reports `20270102-162135-npu-compile` (JIT, 100,995 ms, 1 plugin, 4 QNN contexts, 4 context binaries, 5 cache files / 3,398,738,448 bytes with 4 new files / 1,325 MB) and `20270102-162455-npu-compile` (cache hit, 59,747 ms, `new_cache_files=0`, 5 files). `20270102-162255-npu-compile-aborted` is an aborted report, not a successful measurement. Model declares `accelerators=GPU/CPU`, `supports_npu=false`; AI Chat settings offer GPU/CPU only. Override decision: SM8635 only, opt-in non-default NPU appended after existing accelerators, compile dialog label `NPU allowed (F6 override)`. NPU cache is per-device and not shipped. |
 
 ### Manual test notes
 
@@ -182,6 +193,9 @@ required for issue #857, and is unverified on device (unresolved CDSP SSR/err 10
 No controlled benchmark has been run. [BENCHMARKS.md](BENCHMARKS.md) records only the observed
 beta.9/beta.10 on-device UI latencies (2.6-4.7 s NPU vs 1.4-1.5 min CPU on short Russian prompts),
 the beta.9 JIT compile report (120.6 s, 53 QNN contexts, 52 context binaries, 2,010,186,176-byte
-cache), and the beta.10 cache-hit report (6.4 s, 4.8 s engine). These are single-device
-observations, not controlled benchmark results; do not treat estimated or extrapolated numbers as
-measurements. Running the benchmark screen on NPU remains part of the manual checklist.
+cache), the beta.10 Gemma3 cache-hit report (6.4 s, 4.8 s engine), and the beta.10 Gemma-4-E2B-it
+compile/cache reports (100,995 ms first JIT compile and 59,747 ms cache hit, 4 QNN contexts, 5
+cache files / 3,398,738,448 bytes). These are single-device observations, including compile/cache
+timings that are not token throughput or generation benchmarks; do not treat estimated or
+extrapolated numbers as measurements. Running the benchmark screen on NPU remains part of the
+manual checklist.
