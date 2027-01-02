@@ -692,7 +692,8 @@ open class LlmChatViewModelBase(
     // Show error message.
     addMessage(model = model, message = ChatMessageError(content = errorMessage))
 
-    // Persist diagnostics to Downloads so NPU failures can be inspected without adb.
+    // Persist diagnostics to Downloads/Gallery-F6-NPU/logs so NPU failures can be inspected
+    // without adb.
     viewModelScope.launch(Dispatchers.IO) {
       val savedFile =
         NpuDiagnostics.save(

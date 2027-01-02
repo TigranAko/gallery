@@ -296,7 +296,8 @@ fun SettingsDialog(
               style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
             )
             Text(
-              "Saves the app logcat, device info and native library hashes to Downloads.",
+              "Saves the app logcat, device info and native library hashes to " +
+                "Downloads/Gallery-F6-NPU/logs.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -42,10 +42,12 @@ import java.util.concurrent.TimeUnit
  * The app continuously records its own logcat output (Android only exposes the app's own log
  * entries to it, no READ_LOGS permission is needed). When chat initialization fails or the user
  * taps "Save diagnostic logs" in settings, the recent logcat plus device/ABI/library information is
- * written to the public Downloads collection so it can be retrieved without adb.
+ * written to the Gallery-F6-NPU/logs subdirectory of the public Downloads collection so it can be
+ * retrieved without adb.
  */
 object NpuDiagnostics {
   private const val TAG = "AGNpuDiagnostics"
+  private const val DOWNLOADS_SUBDIR = "Gallery-F6-NPU/logs"
   private const val LOGCAT_FILE = "gallery-logcat.txt"
   private const val LOGCAT_ROTATE_KB = 2048
   private const val LOGCAT_ROTATE_COUNT = 5
@@ -139,9 +141,11 @@ object NpuDiagnostics {
   }
 
   /**
-   * Saves a diagnostic report into the public Downloads collection.
+   * Saves a diagnostic report into the Gallery-F6-NPU/logs subdirectory of the public Downloads
+   * collection.
    *
-   * @return the display name of the saved file, or null when saving failed.
+   * @return the saved file's path relative to Downloads (Gallery-F6-NPU/logs/<file name>), or null
+   *   when saving failed.
    */
   fun save(context: Context, reason: String, extra: String? = null): String? {
     return try {
@@ -150,8 +154,9 @@ object NpuDiagnostics {
       val displayName = "gallery-f6-diagnostics-$timestamp-$safeReason.txt"
       val report = buildReport(context.applicationContext, reason, extra)
       writeToDownloads(context.applicationContext, displayName, report)
-      Log.i(TAG, "Diagnostics saved to Downloads/$displayName")
-      displayName
+      val relativePath = "$DOWNLOADS_SUBDIR/$displayName"
+      Log.i(TAG, "Diagnostics saved to Downloads/$relativePath")
+      relativePath
     } catch (t: Throwable) {
       Log.e(TAG, "Failed to save diagnostics", t)
       null
@@ -551,7 +556,10 @@ object NpuDiagnostics {
       ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
         put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+        put(
+          MediaStore.MediaColumns.RELATIVE_PATH,
+          "${Environment.DIRECTORY_DOWNLOADS}/$DOWNLOADS_SUBDIR",
+        )
         put(MediaStore.MediaColumns.IS_PENDING, 1)
       }
     val uri =
