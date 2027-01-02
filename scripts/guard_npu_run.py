@@ -54,12 +54,16 @@ KILL_LIMITS = {
 # and abort early if the system as a whole gets tight.
 MIN_AVAILABLE_MB = int(os.environ.get("F6_GUARD_MIN_AVAIL_MB", "1500"))
 MAX_RSS_MB = int(os.environ.get("F6_GUARD_MAX_RSS_MB", "2200"))
+# RSS ignores pages already moved to zram/swap; total (RSS + VmSwap) is the
+# process' real memory footprint and what actually pressures the device.
+MAX_TOTAL_MB = int(os.environ.get("F6_GUARD_MAX_TOTAL_MB", "0"))
 MAX_LOG_MB = 150
 
 
-def group_rss_mb(pgid: int) -> float:
-    """Resident memory of all processes in the test's process group."""
+def group_memory_mb(pgid: int) -> tuple[float, float]:
+    """(resident, resident + swapped) memory of the test process group."""
     pages = 0
+    swap_kb = 0
     page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -77,9 +81,15 @@ def group_rss_mb(pgid: int) -> float:
             with open(f"/proc/{name}/statm", "rb") as f:
                 resident = int(f.read().split()[1])
             pages += resident
+            with open(f"/proc/{name}/status", "rb") as f:
+                for line in f:
+                    if line.startswith(b"VmSwap:"):
+                        swap_kb += int(line.split()[1])
+                        break
         except (OSError, ValueError, IndexError):
             continue
-    return pages * page_kb / 1024.0
+    rss_mb = pages * page_kb / 1024.0
+    return rss_mb, rss_mb + swap_kb / 1024.0
 
 
 def classify(name: str) -> str | None:
@@ -207,6 +217,7 @@ def main() -> int:
                             start_new_session=True)
     peak: dict[str, float] = {}
     peak_rss_mb = 0.0
+    peak_total_mb = 0.0
     kill_reason: str | None = None
     while proc.poll() is None:
         time.sleep(1.0)
@@ -215,14 +226,18 @@ def main() -> int:
             if v > peak.get(k, -1e9):
                 peak[k] = v
         elapsed = time.time() - start
-        rss_mb = group_rss_mb(proc.pid)
-        if rss_mb > peak_rss_mb:
-            peak_rss_mb = rss_mb
+        rss_mb, total_mb = group_memory_mb(proc.pid)
+        peak_rss_mb = max(peak_rss_mb, rss_mb)
+        peak_total_mb = max(peak_total_mb, total_mb)
         kill_reason = check_limits(temps, KILL_LIMITS)
         if kill_reason is None and available_mb() < MIN_AVAILABLE_MB:
             kill_reason = f"MemAvailable<{MIN_AVAILABLE_MB}MB"
         if kill_reason is None and rss_mb > MAX_RSS_MB:
             kill_reason = f"process RSS>{MAX_RSS_MB}MB (now {rss_mb:.0f}MB)"
+        if (kill_reason is None and MAX_TOTAL_MB > 0 and
+                total_mb > MAX_TOTAL_MB):
+            kill_reason = (f"process RSS+swap>{MAX_TOTAL_MB}MB "
+                           f"(now {total_mb:.0f}MB)")
         if kill_reason is None and args.log:
             try:
                 if os.path.getsize(args.log) > MAX_LOG_MB * 1024 * 1024:
@@ -241,12 +256,12 @@ def main() -> int:
     final = read_temps()
     if kill_reason is not None:
         print(f"guard: killed ({kill_reason}) after {elapsed:.1f}s; "
-              f"peak_rss={peak_rss_mb:.0f}MB; "
+              f"peak_rss={peak_rss_mb:.0f}MB peak_total={peak_total_mb:.0f}MB; "
               f"peak: {fmt_temps(peak)}; now: {fmt_temps(final)}",
               file=sys.stderr, flush=True)
         return 124
     print(f"guard: finished rc={rc} in {elapsed:.1f}s; "
-          f"peak_rss={peak_rss_mb:.0f}MB; "
+          f"peak_rss={peak_rss_mb:.0f}MB peak_total={peak_total_mb:.0f}MB; "
           f"peak: {fmt_temps(peak)}; now: {fmt_temps(final)}",
           flush=True)
     return rc
