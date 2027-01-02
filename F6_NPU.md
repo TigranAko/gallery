@@ -6,6 +6,11 @@
 The default branch of this fork is [`f6-npu`](https://github.com/TigranAko/gallery/tree/f6-npu),
 based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror of upstream.
 
+For the user overview see [README.md](README.md). Device/runtime facts are in
+[docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md), the engineering decision log is in
+[docs/DECISIONS.md](docs/DECISIONS.md), and verification/troubleshooting are in
+[docs/TESTING.md](docs/TESTING.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
 ## What is changed
 
 - `model_allowlists/1_0_23.json`
@@ -33,7 +38,7 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     patching, the patched JNI SHA-256 and the NOP in the final APK.
   - **LiteRT NPU runtime Qualcomm** `2.5.0`: `libLiteRtCompilerPlugin_Qualcomm.so` (contains
     SM8635) and `libLiteRtDispatch_Qualcomm.so`. At build time
-    `scripts/patch_f6_qnn_plugin.py` patches the compiler plugin at `0x5d610` (`b.ne 0x5d724` →
+    `scripts/patch_f6_qnn_plugin.py` patches the compiler plugin at `0x5d610` (`b.ne 0x5d724` ->
     `b 0x5d724`) so `BuildDynamicUpdateSliceOp` always rejects `DynamicUpdateSlice` and TFLite's
     CPU kernel updates the KV cache instead. The plugin's built-in DUS lowering is Gemma2-only
     (time axis dim 1): for Gemma3 K `[1,1,1280,256]` / V `[1,1,256,1280]` it overwrites every KV
@@ -46,7 +51,7 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   - **`libf6npu_patch.so`** (built from `Android/src/app/src/main/cpp/f6_npu_patch.c` with
     `scripts/build_f6_npu_patch.sh`): loaded from `F6NpuPatch` before any NPU `Engine` is created
     (compile, chat or benchmark). It flips the QNN 2.53 SM8635 `SocInfo` FP16 capability byte
-    (`+0x2d`, `0 → 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
+    (`+0x2d`, `0 -> 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
     rejects float/INT16 ops with `The SocModel doesn't support FP16` (`error=3110`), so the
     compiler plugin falls back to CPU. It also patches the Qualcomm dispatch `2.5.0` interface
     table (`invocation_context_set_options`, 25th entry point) so per-run `LiteRtOptions`
@@ -61,7 +66,7 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
     `LiteRtDispatchQueryInterface` / `LiteRtCompilerPluginQueryInterface` entry points.
 - In-app diagnostics (`common/NpuDiagnostics.kt`):
   - Continuously captures this app's own logcat without `adb` or `READ_LOGS`.
-  - **Settings → Save diagnostic logs** writes device info, native library hashes and the app
+  - **Settings -> Save diagnostic logs** writes device info, native library hashes and the app
     logcat to public `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore.
   - Chat initialization errors automatically save a report as well.
 - **Compile NPU model** (navigation drawer, next to Settings and Models):
@@ -85,18 +90,22 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
   - Close other heavy apps before compiling. A 1B SRQ JIT compile can use several GB of RAM and take
     minutes.
 - SRQ / Q8 model pipeline scripts live in [`scripts/`](scripts/):
-  - `pack_f6_q8_model.py` — repack the public Q8 `.task` into `.litertlm`.
-  - `prune_q8_sigs.py`, `q8_calibrate.py`, `calib_tokens.json` — signature pruning and
+  - `pack_f6_q8_model.py` - repack the public Q8 `.task` into `.litertlm`.
+  - `prune_q8_sigs.py`, `q8_calibrate.py`, `calib_tokens.json` - signature pruning and
     calibration of the Q8 TFLite graph.
-  - `q8_srq_quantize.py` — SRQ recipe (INT16 activations / INT8 weights) via
+  - `q8_srq_quantize.py` - SRQ recipe (INT16 activations / INT8 weights) via
     `litert_quantizer` 0.13.0.
   - `fix_signature_io.py`, `make_kv_io_int16.py`, `optimize_srq_embed.py`,
-    `swap_dus_pairs.py`, `fast_tflite.py` — signature I/O fixes (FLOAT32 mask/logits, INT16
+    `swap_dus_pairs.py`, `fast_tflite.py` - signature I/O fixes (FLOAT32 mask/logits, INT16
     KV cache I/O), embedding ROPE removal to 53 QNN contexts, and adjacent KV DUS pairs.
-  - `patch_f6_model.py` — small-VTCM / reduced-prefill FlatBuffer patcher for existing Gemma3
+  - `patch_f6_model.py` - small-VTCM / reduced-prefill FlatBuffer patcher for existing Gemma3
     NPU models.
 
 ## Compatibility note
+
+Device/runtime details and pinned hashes are in
+[docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md#target-hardware-and-os); the rationale for each patch
+is in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 - **SM8635 is Hexagon V73**, but it has only **4 MB VTCM**. Precompiled SM8550 QNN contexts request
   8 MB VTCM, so loading them fails with
@@ -133,54 +142,24 @@ based on upstream tag `1.0.23`. The `main` branch remains an unmodified mirror o
 
 ## Build
 
-The workflow is manual or push-triggered on `f6-npu`:
-
-```bash
-gh workflow run build_android.yaml --ref f6-npu -R TigranAko/gallery
-gh run download <run-id> -R TigranAko/gallery -n gallery-f6-npu
-```
-
-The APK uses the application ID `com.google.aiedge.gallery`, so it can be installed next to the
-official app. Stable release builds are signed with the GitHub Actions `F6_KEYSTORE_BASE64`
-secret; local builds without the key are debug-signed. The fork still labels builds **beta**
-until NPU chat, NPU compile and the benchmark are verified on the physical Poco F6.
+Build and workflow trigger instructions are in [README.md -> Build](README.md#build). The
+workflow uses the `com.google.aiedge.gallery` package ID and stable signing when
+`F6_KEYSTORE_BASE64` is configured; otherwise CI falls back to debug signing. The fork still
+labels builds **beta** until NPU chat, NPU compile and the benchmark are verified on the physical
+Poco F6.
 
 ## Test on the device
 
-1. Install the beta.9 APK (versionCode 60) and open **Edge Gallery**. On first launch the old
-   beta.8 cache (`files/npu_compile_cache`, ~2 GB) is deleted automatically; the new cache lives
-   in `files/npu_compile_cache_v2`.
-2. Close other heavy apps and make sure plenty of RAM is free.
-3. In **Model Manager**, download `Gemma3-1B-IT NPU` (on SM8635 the allowlist points to
-   `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, ~977 MiB from GitHub Releases). The old downloaded
-   `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` is incompatible and can be deleted.
-4. Open the navigation drawer, choose **Compile NPU model**, select `Gemma3-1B-IT NPU` and start
-   compilation.
-   Expected: `qnn_contexts_created=53`, `serialized_context_bins=53`, `compiler_plugins_applied=1`
-   and a cache file of about 2.0 GB. Check `Downloads` for the compile report
-   (`gallery-f6-diagnostics-*-npu-compile*.txt`).
-5. In the model settings choose the **NPU** accelerator, start a chat and test short and long
-   prompts. The chat report should show `f6_patch=loaded+options_shim`, no
-   `Failed to find Qualcomm options in LiteRtOptions`, and successful NPU graph execution; plain
-   `What is the capital of France?` should answer Paris sensibly (not the beta.8 gibberish). If
-   inference fails, use **Settings → Save diagnostic logs** and inspect
-   `Downloads/gallery-f6-diagnostics-*.txt`.
-6. Run the benchmark on NPU and confirm it completes without errors.
+Follow [README.md -> Test it](README.md#test-it) and the
+[on-device verification checklist](docs/TESTING.md#on-device-verification-checklist). For
+symptom-specific fixes see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Automated checks (no device required)
 
-- `F6NpuAllowlistTest` parses the real `model_allowlists/1_0_23.json`, verifies the SM8550 mapping
-  still uses the ModelScope precompiled model, verifies SM8635 uses the GitHub Release SRQ model
-  with the exact size and not the incompatible SM8550 artifact, and asserts that
-  `qualcomm_hexagon_v73` accepts SM8635.
-- `scripts/verify_f6_apk.py` checks the release APK: exact sizes/SHA-256 of the plugin, dispatch,
-  QNN 2.53 V73/Prepare libraries, LiteRT-LM 0.21.0 JNI and `libf6npu_patch.so`, `libLiteRt.so`
-  presence, exported compiler/dispatch interfaces, SM8635 support in the plugin, deflated native
-  libs, and arm64-v8a only.
-- GitHub Actions verifies `extractNativeLibs="true"`, the application ID, and the signing
-  certificate.
-- These checks validate packaging/configuration, but they cannot execute the Hexagon DSP. Real
-  on-device NPU verification is still required.
+See [docs/TESTING.md -> Automated checks](docs/TESTING.md#automated-checks-no-device) for what
+`build_android.yaml`, `F6NpuAllowlistTest`, and `scripts/verify_f6_apk.py` check. These checks
+validate packaging/configuration, but they cannot execute the Hexagon DSP. Real on-device NPU
+verification is still required.
 
 ## Status
 
@@ -322,8 +301,10 @@ until NPU chat, NPU compile and the benchmark are verified on the physical Poco 
       fell back to CPU/GPU (report `20261227-183144-npu-compile-failed`).
     - `Qwen3.5-4B_int8.litertlm`: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` failed on
       `q::flat_from_vtcm` (`0x3ea`) and fell back to CPU (report `20261227-183641-npu-compile-aborted`).
-  - Termux experiments (beta.10 series commits `19442f96`..`fafee625`) build a source-built QNN
-    compiler plugin from LiteRT `v2.5.0` with DUS/Select/CumSum/RMSNorm/Concat lowerings and a
-    matching source-built `libLiteRt.so`; these are not yet integrated into the APK workflow. On
-    Qwen3-1.7B the prefill partition still hits QNN VTCM limits (`q::Concat`/Softmax tiling
-    requires 8 MB > 4 MB); see the running investigation notes.
+  - Termux experiments (beta.10 series commits `19442f96`..`fafee625` and later source-built
+    plugin commits on the branch) build a source-built QNN compiler plugin from LiteRT `v2.5.0`
+    with DUS/Select/CumSum/RMSNorm/Concat lowerings and a matching source-built `libLiteRt.so`;
+    these are not yet integrated into the APK workflow. On Qwen3-1.7B the prefill partition still
+    hits QNN VTCM limits (`q::Concat`/Softmax tiling requires 8 MB > 4 MB); see
+    [HANDOFF.md](HANDOFF.md) and [docs/DECISIONS.md](docs/DECISIONS.md#d9-qwen-model-compile-failures)
+    for the current investigation state.

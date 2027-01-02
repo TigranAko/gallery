@@ -1,200 +1,225 @@
-# HANDOFF: Qwen3.5-4B на Hexagon V73 NPU в gallery_f6
+# Handoff: Qwen3.5-4B on Hexagon V73 NPU (`gallery_f6`)
 
-Эта сессия завершена вынужденно: контекст переполнен, предыдущий агент зациклился на
-отладке Qwen3-1.7B и карте памяти. Новый чат должен начать с этого файла и `git log`.
+This is the technical handoff for continuing the experimental `f6-npu` work in
+`/data/data/com.termux/files/home/gallery_f6`. Read [README.md](README.md),
+[F6_NPU.md](F6_NPU.md), and the `docs/` pages before continuing:
 
-## Главная цель
+- [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) - hardware, runtime versions, pinned hashes,
+  model/allowlist facts.
+- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D9).
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - symptom-to-fix reference.
+- [docs/TESTING.md](docs/TESTING.md) - what CI checks and what still needs a device.
 
-Довести **Qwen3.5-4B `.litertlm` на NPU** в форке `TigranAko/gallery` (проект в этой
-папке, ветка `f6-npu`) на Poco F6 (SM8635 / Hexagon V73, 4 МБ VTCM, Android 16, 12 ГБ).
-Приоритет: сначала стабильная компиляция и NPU-чат Qwen3.5-4B. Не ломать уже рабочий
-NPU-стек устройства и Gemma3-1B SRQ. Решение должно быть общим для `.litertlm`, а не
-хаком под одну модель.
+The notes below are investigation context, not proof of an APK fix. Items not marked verified
+still require on-device or Termux validation.
 
-## Обязательные правила работы
+## Goal and rules
 
-- **Использовать субагентов эффективно.** Независимые исследования (чтение логов, анализ
-  исходников LiteRT/QNN, разбор модели, проверка старых отчётов) запускать параллельно
-  через subagent (`explore`/`general`), а в основной контекст забирать только выводы.
-  Не складывать в основной контекст килобайты логов.
-- Отвечать пользователю **на русском**, кратко и по делу.
-- Никакого adb/root: проверка на устройстве только через отчёты/логи приложения в
-  `Downloads` и локальный запуск в Termux.
-- **Термобезопасность (обязательно).** Любой тяжёлый запуск NPU/QNN (`run_gen.py`,
-  `probe_run.py`, компиляция) — только в foreground через
-  `python3 scripts/guard_npu_run.py --timeout <120..300> --log <file> -- <cmd>`,
-  без `background:true` и без собственного долгого `timeout`. Guard откажется стартовать,
-  пока телефон горячий (`battery>37.5C`, `cpu_therm>46C`, `cpuss/nsp/gpu>55C`), и убьёт
-  всю process group при `battery>=39.5C`, `cpu_therm>=53C`, `cpuss>=64C`, `nsp/gpu>=61C`,
-  `cpu>=70C`, `MemAvailable<1500MB`, логе >150MB или по таймауту. Даже с guard не
-  запускать компиляции подряд: после каждого запуска ждать остывания (guard сам вернёт
-  код 125, пока не остынет). Нарушение этого правила 30.12 перегрело телефон и привело
-  к перезагрузке.
-- Сборка APK — только через GitHub Actions. Стабильный релиз — только после проверки
-  компиляции, NPU-чата и бенчмарка на устройстве.
-- В репозитории gallery не должно быть упоминаний внешнего отдельного проекта
-  (`llama.cpp`, `start_npu.sh`, `llama-server`, `HTP0` и т.п.). Не запускать тяжёлый
-  QNN-компил одновременно с ним.
-- Использовать только SM8635 (V73). Не подсовывать модели/библиотеки под SM8550/SM8650.
-- Код, скрипты и документацию держать в git. Тяжёлые логи и тестовые рантаймы лежат
-  **вне git**: `/data/data/com.termux/files/home/npu-diag/`.
-- Пользователь считает текущий объём изменений относительно upstream избыточным:
-  не наращивать патчи вслепую. Для каждого изменения фиксировать минимальность и
-  проверять, нельзя ли решить проще (сначала Maven-плагин/опции QNN, потом минимальный
-  набор source-патчей).
+- Goal: get **Qwen3.5-4B `.litertlm`** compiling and running on the Poco F6 NPU (SM8635,
+  Hexagon V73, 4 MB VTCM, reported Android 16 / 12 GB), without breaking the existing
+  Gemma3-1B SRQ NPU path. Prefer generic `.litertlm` fixes over model-specific hacks.
+- Stable release only after compile, NPU chat, and benchmark are verified on the physical phone.
+  Build APKs only through GitHub Actions.
+- Keep heavy logs and test runtimes outside git, under
+  `/data/data/com.termux/files/home/npu-diag/`.
+- Do not add references to unrelated external runtime projects in the gallery repository. Keep
+  changes minimal; first check whether a Maven-plugin option or simpler fix works before adding
+  another source patch.
+- Thermal safety: any heavy local NPU/QNN run (`run_gen.py`, `probe_run.py`, compile, etc.) must
+  run in the foreground through the thermal/memory watchdog, never detached/background:
 
-## Текущее состояние репозитория
+  ```bash
+  python3 scripts/guard_npu_run.py --timeout <120..300> --log <file> -- <cmd>
+  ```
 
-- База: upstream `1.0.23`; ветка `f6-npu` (default), `main` — зеркало upstream.
-- HEAD на момент handoff: `8fc1df57` («qnn: avoid copying split FC weights and allow
-  32768-channel chunks») + этот `HANDOFF.md`.
-- В upstream 1.0.23 **нет Qualcomm NPU-стека компиляции**: только enum `Accelerator.NPU`
-  и UI-упоминания. Весь стек добавлен форком:
-  - LiteRT-LM 0.21.0 + `litert-npu-runtime-qualcomm` 2.5.0 + QNN 2.53.0;
-  - `libf6npu_patch.so` (FP16 capability byte в `libQnnHtpPrepare.so`, crash-хендлеры,
-    патч `invocation_context_set_options`, shim dispatch options);
-  - компиляция моделей вынесена в боковое меню (beta.10);
-  - диагностика без adb (in-app logcat + отчёт в `Downloads`).
-- Beta.10 (versionCode 60) собрана в CI, но в GitHub Releases не публиковалась; последний
-  pre-release — beta.9 (`6f38ca61`). Документация beta.10 закоммичена (`97e3d856`).
-- `.github/workflows/build_android.yaml` **всё ещё использует Maven-плагин** (969 880 б)
-  + `patch_f6_qnn_plugin.py`. Source-built плагин в APK ещё не интегрирован.
-- `.github/workflows/build_qnn_plugin.yaml` собирает source-built плагин из LiteRT
-  `v2.5.0` (commit `e12b78b3...`), артефакт `qnn-compiler-plugin`
-  (`libLiteRtCompilerPlugin_Qualcomm.so` + `libLiteRt.so`).
-- `scripts/verify_f6_apk.py`, `README.md`, `F6_NPU.md` — обновлять при изменениях.
+  Wait for the phone to cool between compiles. The guard enforces start/kill temperature and
+  memory limits from `scripts/guard_npu_run.py`; it is the committed version on the branch, not
+  any uncommitted local edit.
 
-## Что уже проверено и где тупики
+## Current repository state
 
-1. **Maven-плагин (beta.10)** компилирует Gemma3-1B, но на Qwen:
-   - Qwen3-1.7B падает на `q::QNN_RmsNorm` (`0x3ea`);
-   - Qwen3.5-4B: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` падает на
-     `q::flat_from_vtcm` (`0x3ea`) в `ElementWiseMultiply_146628`; до этого были
-     `q::Concat` 32 МБ `[1,32,1024,128]` и 16 МБ `[1,32,16,4096]`, `q::Mul
-     [1024,16,2,128]` (8192 sub-ops), `q::ConvLayer.fpmatmul` (9216 sub-ops).
-   - Qwen3.5-2B: 25 703 ops в SG0, много concat (1175 двухвходовых, 36×16-входовых,
-     20×4-входовых), оси 2/3/1, F32-weight FC `[32,2560]`.
-2. **Source-built плагин v2.5.0** (патчи в `scripts/`):
-   - `dynamic_update_slice_op_builder.cc` (DUS→Scatter/copy);
-   - `scripts/fully_connected_op_builder.cc`: INT16 a16w8 FC вместо FP16/HMX
-     (FP16/HMX на V73 даёт all-zero!), плюс разбиение FC с `N > 32768` на сбалансированные
-     чанки по 32768 с `QNN_OP_CONCAT` и `CreateStaticTensorWithSuffix(..., copy_data=false)`;
-   - `scripts/patch_transpose_concat.py` (`LowerDuplicateConcat` →
-     `LowerConcatToMatMulAdd` → `CommuteTransposeOverConcat`);
-   - другие общие патчи из workflow (`kRmsNorm`→`odml.rms_norx`, Select, CumSum и т.д.).
-   - Source-built плагин имеет `DT_NEEDED: libLiteRt.so`, требует ~52
-     `LrtQualcommOptions*` из source-built `libLiteRt.so` — в APK их надо класть парой.
-3. **QNN HTP особенности V73:**
-   - per-channel INT16 FC с `N > 32768` ломается (`q::NullRequant`, all-zero или
-     `std::bad_alloc`); при `N ≤ 32768` корректен;
-   - >~54 уникальных QNN-контекстов / нехватка DSP-памяти → `qnn_partition_27` DMA 1003
-     или `Error 6020`;
-   - при `max_num_tokens=2048` QNN TCM migration даёт `q::*InputSlice ... Requires
-     8388608 bytes` (VTCM tile 8 МБ > 4 МБ). При 1024 таких ошибок нет. `vtcm4` обязателен;
-   - `QNN_FINALIZE_MULTI` в `libqnn_soc_preload.so` применяет prepare-опции
-     (`const_prop_parallel_threads`, `const_prop_temp_gc_mb` и др.).
-4. **Qwen3-1.7B: причина падения graph 257 — исчерпание `vm.max_map_count` (~65530),
-   а не RAM.** В `npu-diag/logs/qwen17_mtrace6.log` при `malloc(16640)` `maps=65951`.
-   Уточнённая причина (новое, важно):
-   - в `/proc/self/maps` десятки тысяч пар `---p` (8 КБ guard) + `rw-p` ~20 КБ с именем
-     `[anon:scudo:secondary]`;
-   - простой однопоточный тест `npu-diag/mtest6` на 100k malloc(16640) даёт только
-     primary-регионы (нет роста maps), а многопоточный `npu-diag/mtest8` (alloc в
-     worker-потоке) даёт тысячи secondary-маппингов;
-   - значит виноват не размер тензоров, а аллокации из **worker-потока**
-     `const_prop` (Scudo secondary = отдельный mmap на аллокацию). Опция
-     `const_prop_parallel_threads=1` всё равно создаёт пул из 1 потока.
-   - **Следующий шаг, который надо проверить первым:** `const_prop_parallel_threads=0`
-     (должен отключить пул и считать const_prop в основном потоке). Запуск делался, но
-     лог `npu-diag/logs/qwen17_cp0.log` не успел появиться/был остановлен. Если поможет —
-     это универсальный фикс для больших графов (и для Qwen3.5-4B), его можно передавать
-     через dispatch/finalize-опции в APK.
-   - Альтернативы, если опции нет/не работает: уменьшить размер графа/число аллокаций,
-     разбиение на партиции, отказ от лишних split-патчей, либо interpose/иной аллокатор
-     (в APK это сложно без LD_PRELOAD).
-5. **Qwen3-1.7B никогда не имел успешной NPU-компиляции в gallery** (по старым отчётам
-   `Downloads` модель не содержит QNN-контекстов; пользователь помнит другой проект).
-   Не тратить на это время, но и не спорить.
-6. **Модели** лежат в `/storage/emulated/0/Documents/llms/`:
-   `Qwen3_1.7B.litertlm`, `Qwen3.5-2B_int8.litertlm`, `Qwen3.5-4B_int8.litertlm`.
-   Также есть копии/тесты в `/data/data/com.termux/files/home/llms/` (проверить `ls`).
+- Upstream base: tag `1.0.23`. `main` is an unmodified upstream mirror; `f6-npu` is the default
+  fork branch. Docs baseline commit: `9635dd39` (`qnn: add opt-in content-stable names for
+  shareable static weights`).
+- Beta.10 (versionCode 60, commit `3c334521`) is in the branch and was built in CI, but there is
+  no published beta.10 GitHub pre-release/tag. The latest published pre-release is beta.9
+  (`6f38ca61`). Both beta.9 and beta.10 report `versionCode = 60`.
+- The release APK workflow `.github/workflows/build_android.yaml` still uses the Maven
+  `litert-npu-runtime-qualcomm-2.5.0.aar` plugin (969,880 bytes), patched by
+  `scripts/patch_f6_qnn_plugin.py` to reject `DynamicUpdateSlice`, plus the patched
+  LiteRT-LM 0.21.0 JNI and QNN 2.53.0 stack.
+- `.github/workflows/build_qnn_plugin.yaml` is a manual workflow that builds a source-built QNN
+  plugin from LiteRT `v2.5.0` and a matching source-built `libLiteRt.so`; it is **not**
+  integrated into the APK workflow. The source-built plugin has `DT_NEEDED: libLiteRt.so` and
+  needs the paired runtime library, so it cannot simply replace the Maven plugin in the APK.
+- The app has in-app logcat/diagnostics (no `adb` needed), a foreground compile service, a
+  crash-safe compile journal, and beta.10's **Compile NPU model** dialog in the navigation
+  drawer. See [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) for details.
+- Because beta.9 and beta.10 share versionName `1.0.23` and versionCode `60`, the report line
+  `app=1.0.23 (60) fork=f6-npu` alone does not distinguish them. Check the compile UI as well:
+  beta.10 has the **Compile NPU model** dialog in the navigation drawer. Do not assume an
+  over-install happened just because the version code matches.
 
-## Тестовое окружение в Termux
+## Verified history vs open state
 
-- Тестовый рантайм с плагином `8fc1df57` (INT16 + split, copy_data=false):
-  `/data/data/com.termux/files/home/npu-diag/npu-runtime/runtime-test-int16-nocopy/`
-  (в нём `libLiteRtCompilerPlugin_Qualcomm.so`, `libLiteRt.so`, `libQnnHtp*`,
-  `libQnnHtpPrepare.so`, `libLiteRtDispatch_Qualcomm.so`).
-- Запуск генерации:
-  `cd /data/data/com.termux/files/home/npu-diag && env LD_LIBRARY_PATH=<rt>
-  ADSP_LIBRARY_PATH=<rt> LD_PRELOAD=$PWD/libqnn_soc_preload.so MAX_NUM_TOKENS=128
-  python3 run_gen.py /storage/emulated/0/Documents/llms/<model>.litertlm npu <rt>
-  "prompt" 32`
-  (проверить точные параметры `run_gen.py`/`run_q17_*.sh`; `MAX_NUM_TOKENS` — длина KV).
-- Кэш компиляции: `LITERT_CACHE_DIR=<свежая папка>` (обязательно чистить между тестами,
-  иначе используется старый скомпилированный контекст).
-- Probe-тесты: `probe_run.py probe_ops/<x>.tflite <rt> <cache> --lib <rt>/libLiteRt.so
-  --dims ... --odims ...`; CPU-эталон — с дефолтной `py018/litert_lm/liblitert-lm.so`.
-- В `npu-diag/logs/` уже есть логи прошлых прогонов Qwen17/Qwen3.5-4B/2B, отчёты из
-  `Downloads`, pydump-дампы, трассировщики аллокаций (`libmalloc_trace*.so`) и скрипты
-  запуска. `npu-diag` в git gallery не входит.
-- `/tmp` недоступен; `/data/data/com.termux/files/usr/tmp/opencode` периодически чистится —
-  постоянные файлы держать в `npu-diag/`.
+Verified in repository docs/CI/on-device diagnostics (details and links in
+[DECISIONS](docs/DECISIONS.md)):
 
-## План для нового чата (сначала Qwen3.5-4B, параллельно субагентами)
+- D1: SM8550 precompiled model needs 8 MB VTCM and fails on SM8635; SM8635 uses the SRQ model.
+- D2: `libf6npu_patch.so` flips the QNN 2.53 SM8635 FP16 capability byte; Termux Gemma3-270M SRQ
+  validation succeeded.
+- D4: LiteRT-LM 0.21.0 JNI patch enables the compiler plugin directory; beta.6 on-device compile
+  loaded the plugin.
+- D5: beta.7 on-device compile succeeded with 27 contexts/27 serialized context bins and no crash.
+- D6: beta.8 dispatch options shim removed the per-run `LiteRtOptions` error on device.
+- D7: beta.8 NPU chat was incoherent due to the Gemma2-only DUS lowering corrupting Gemma3 KV
+  caches. Beta.9 rejects DUS at `0x5d610` and moves cache to `npu_compile_cache_v2`. Termux
+  validation produced 53 QNN contexts and correct answers; on-device beta.9/beta.10 compile,
+  chat, and benchmark are still **pending**.
+- D8: beta.10 moved compilation to the drawer dialog; CI passed.
+- D9: Qwen3-1.7B and Qwen3.5-4B fail QNN prepare on the Maven plugin (on-device beta.10 reports
+  recorded in `F6_NPU.md`); the baseline README lists Qwen3.5-2B as failing, but no exact per-op
+  error is recorded in `F6_NPU.md`.
 
-1. Прочитать `HANDOFF.md`, `README.md`, `F6_NPU.md`, `git log --oneline -15`,
-   `.github/workflows/build_android.yaml`, `.github/workflows/build_qnn_plugin.yaml`.
-2. Субагентом (explore) собрать из `npu-diag/logs/` и `Downloads` все отчёты именно по
-   **Qwen3.5-4B** (`Qwen3.5-4B_int8.litertlm`): последние ошибки компиляции Maven-плагина
-   и source-built плагина, список failing ops/types/shapes, какие op-билдеры отсутствуют.
-3. Субагентом (explore/general) разобрать структуру `.litertlm` Qwen3.5-4B: сабграфы,
-   типы op (особенно `flat_from_vtcm`, `Concat`, `ElementWiseMultiply`/`Mul`, F32-weight FC,
-   attention/rope/quantize), размеры и число ops на сабграф.
-4. Проверить `const_prop_parallel_threads=0` на Qwen3-1.7B (если ещё актуально) и сразу
-   применить вывод к графам Qwen3.5-4B. Затем запустить Qwen3.5-4B на
-   `runtime-test-int16-nocopy` с `MAX_NUM_TOKENS=128`, свежий кэш, и разобрать первую
-   реальную ошибку finalize.
-5. Двигаться к Qwen3.5-4B по одному блокеру за раз, начиная с самых дешёвых/общих
-   исправлений (QNN-опции, партиционирование, минимальные lowering'и). Не добавлять
-   патчи, пока не подтверждено, что Maven-плагин + опции не решают задачу проще.
-6. После успешной компиляции/запуска Qwen3.5-4B на NPU:
-   - проверить качество ответа/выход, подобрать INT16 FC scales при необходимости;
-   - прогнать 128/512/1024 и бенчмарк;
-   - проверить Gemma3-1B SRQ;
-   - интегрировать проверенные изменения в APK workflow, поднять versionCode (beta.11),
-     обновить `verify_f6_apk.py`, `README.md`, `F6_NPU.md`, собрать APK в CI.
-7. Если потребуется менять `HANDOFF.md` — обновлять его по ходу, чтобы не терять контекст.
+## Old local screenshots (not verification evidence)
 
-## Известные технические детали, которые не надо переоткрывать
+Local screenshots under `/data/data/com.termux/files/home/npu-diag/app-screenshots/` (outside
+git) show older AI Chat sessions with Gemma3 and Qwen3-1.7B toggled between CPU and NPU,
+including both plausible and garbled Qwen NPU responses plus visible per-answer timings. They
+come from unspecified old builds and uncontrolled runs: do not treat them as beta.9/beta.10
+verification, on-device proof, or benchmark numbers. Re-verify any observation on the current
+APK with a recorded device/build/diagnostic report.
 
-- `QNN_FINALIZE_MULTI` строка: `const_prop_parallel_threads=1,const_prop_temp_gc_mb=64`
-  применяется (в логе `const_prop thread pool created with threads: 1`).
-  `memory_alloc_limit` — init graph option, через `QNN_FINALIZE_MULTI` игнорируется
-  (остаётся 3584 МБ).
-- `enable_const_memgroups=1` в verbose сначала печатается как init option=1, затем в
-  options.cc `=0`; эффект не подтверждён.
-- `QNN_FINALIZE_KEY=python_out QNN_FINALIZE_TYPE=1544 QNN_FINALIZE_STR=/abs/path` —
-  единственный рабочий способ pydump (multi не пишет дамп).
-- `QNN_VTCM_MB` — отдельный env preload для device/graph VTCM; `vtcm_size_for_tiling=8`
-  не решение (8 МБ > 4 МБ).
-- Никаких `aligned_alloc`/`posix_memalign`/`calloc`-всплесков в Qwen17 не было
-  (trace11: malloc ~874k, calloc 1604, memalign 0, posix 7) — весь всплеск даёт malloc
-  из worker-потока const_prop, уходящий в Scudo secondary.
-- `libLiteRtDispatch_Qualcomm.so` в `runtime-test-fafee-optkey` — стоковый, не пропатчен
-  `libf6npu_patch.so`; в `runtime-test-int16-nocopy` плагин/`libLiteRt.so` от `8fc1df57`.
-- Source-built плагин с `copy_data=false` всё равно копирует веса при
-  `QnnTensor_createGraphTensor`, но это не главная причина падения (главная — maps).
-- Противоречие с пользователем про «Qwen3-1.7B работал на NPU раньше»: не спорить,
-  считать целью текущие модели; Qwen3.5-4B — приоритет.
-- Reproducer Qwen3.5-4B tiling: `npu-diag/probe_ops/pattern_mulsum.tflite`
-  (Reshape -> Concat(dup) -> Reshape -> Mul(self) -> Sum axis=3). Без опций:
-  `Tiling of op ... (q::Add)` и `(q::Mul)` по 8192 sub-ops, tile `[1,8,2,32]`,
-  `in_runlist=79311`, 37632 vec, ~24 с. С `QNN_FINALIZE_MULTI=central_tiler_min_tiling=1`:
-  0 tiling-предупреждений, `in_runlist=8851`, 1898 vec, ~8 с, вывод верный.
-- На Qwen3-1.7B `central_tiler_min_tiling=1` убирает `std::bad_alloc` в graph_prepare
-  stage 1 (компиляция 48 с), но вылезает следующий блокер: `q::flat_from_vtcm`
-  (`graph_prepare failed 12`) → движок откатывается на CPU.
-- Полный прогон Qwen3.5-4B с `central_tiler_min_tiling=1` был прерван из-за перегрева
-  телефона (см. термобезопасность); результат prepare ещё не получен.
-- `scripts/guard_npu_run.py` — обязательный watchdog для всех тяжёлых запусков.
+## Qwen investigation notes
+
+These notes come from the previous session and local `npu-diag` logs/runtimes. Re-verify them
+before relying on them:
+
+1. **Maven plugin (beta.10)** compiles Gemma3-1B, but fails on Qwen:
+   - Qwen3-1.7B fails on `q::QNN_RmsNorm` (`0x3ea`), `0 compiler plugins were applied
+     successfully`, and falls back to CPU/GPU.
+   - Qwen3.5-4B: `qnn_partition_0` finalized `0x0`; `qnn_partition_1` fails on
+     `q::flat_from_vtcm` (`0x3ea`) in `ElementWiseMultiply_146628`. Earlier failing patterns
+     noted: `q::Concat` 32 MB `[1,32,1024,128]` and 16 MB `[1,32,16,4096]`,
+     `q::Mul [1024,16,2,128]` (8192 sub-ops), `q::ConvLayer.fpmatmul` (9216 sub-ops).
+   - Qwen3.5-2B: handoff notes describe ~25,703 ops in SG0, many concats (1175 two-input,
+     36x16-input, 20x4-input), axes 2/3/1, and F32-weight FC `[32,2560]`. A specific beta.10
+     failure report is not in `F6_NPU.md`.
+
+2. **Source-built plugin (`build_qnn_plugin.yaml`, scripts in `scripts/`)** applies generic
+   patches:
+   - `dynamic_update_slice_op_builder.cc` - DUS lowering via ScatterElements/copy.
+   - `fully_connected_op_builder.cc` - INT16 a16w8 FC instead of FP16/HMX (FP16/HMX on V73
+     produced all-zero results in experiments), plus splitting FC with `N > 32768` into balanced
+     chunks (with `QNN_OP_CONCAT` and `CreateStaticTensorWithSuffix(..., copy_data=false)`).
+   - `cumsum_op_builder.cc`, `patch_select_op_builder.py`,
+     `patch_f32_elementwise.py`, `patch_partial_npu.py`, `patch_shared_weight_names.py`,
+     `patch_transpose_concat.py`, plus the workflow's `kRmsNorm` marker rename and IR-backend
+     guard edit.
+   - Default partial-NPU budget is 384 MiB per partition; optional experiment environment
+     switches in `patch_partial_npu.py` include `F6_NPU_FORCE_JIT`, `F6_NPU_FORCE_WEIGHT_SHARING`,
+     `F6_NPU_SHARE_BY_CONTENT`, `F6_NPU_FORCE_HTP_WEIGHT_SHARING`, `F6_NPU_EVICT_WEIGHTS`, and
+     `F6_NPU_MAX_WEIGHTS_MB`. `F6_NPU_SHARED_WEIGHT_NAMES` enables content-stable names in
+     `patch_shared_weight_names.py`.
+   - The workflow's source-built plugin still had Qwen3-1.7B prefill failing on QNN VTCM limits
+     (`q::Concat`/Softmax tiling requiring 8 MB > 4 MB) in previous notes.
+
+3. **Hexagon V73 / QNN specifics recorded in the handoff**:
+   - Per-channel INT16 FC with `N > 32768` broke (`q::NullRequant`, all-zero, or
+     `std::bad_alloc`); `N <= 32768` was correct.
+   - More than roughly 54 unique QNN contexts / insufficient DSP memory led to
+     `qnn_partition_27` DMA 1003 or `Error 6020`.
+   - With `max_num_tokens=2048`, QNN TCM migration gave
+     `q::*InputSlice ... Requires 8388608 bytes` (8 MB tile > 4 MB VTCM). At 1024 those errors
+     did not appear. `vtcm4` is required.
+   - In the `libqnn_soc_preload.so` experiments, `QNN_FINALIZE_MULTI` applies prepare options
+     such as `const_prop_parallel_threads` and `const_prop_temp_gc_mb`.
+
+4. **Qwen3-1.7B graph 257 failure hypothesis**:
+   - Previous notes attribute the failure to exhausting `vm.max_map_count` (~65,530), not RAM.
+     In `npu-diag/logs/qwen17_mtrace6.log`, `malloc(16640)` occurred at `maps=65951`.
+   - `/proc/self/maps` had tens of thousands of `---p` guard + `rw-p` pairs from
+     `[anon:scudo:secondary]`. Single-threaded allocation tests stayed in primary regions;
+     multi-threaded allocation in a worker thread created thousands of secondary mappings.
+   - Suspected cause: `const_prop` allocations from worker threads (Scudo secondary regions).
+     `const_prop_parallel_threads=1` still creates a one-thread pool. The first thing to test is
+     `const_prop_parallel_threads=0`; a run was attempted but no
+     `npu-diag/logs/qwen17_cp0.log` was produced/retained. If it helps, consider passing the
+     option through dispatch/finalize options in the APK.
+   - Alternatives if the option is unavailable/ineffective: reduce graph size/allocation count,
+     repartition, drop unnecessary split patches, or change allocator behavior (harder in the APK
+     without preload hooks).
+   - Qwen3-1.7B has never had a successful NPU compile in Gallery according to old `Downloads`
+     reports; do not spend time revisiting contradictory historical claims. Focus on the current
+     models.
+
+5. **Other recorded experiment details**:
+   - `QNN_FINALIZE_MULTI` string
+     `const_prop_parallel_threads=1,const_prop_temp_gc_mb=64` was applied; the log showed
+     `const_prop thread pool created with threads: 1`. `memory_alloc_limit` is init-graph-only
+     and ignored through `QNN_FINALIZE_MULTI` (remained 3584 MB).
+   - `enable_const_memgroups=1` printed init option 1 then became `=0` in `options.cc`; effect
+     unconfirmed.
+   - `QNN_FINALIZE_KEY=python_out QNN_FINALIZE_TYPE=1544 QNN_FINALIZE_STR=/abs/path` was the
+     working pydump method (multi did not write dumps).
+   - `QNN_VTCM_MB` was a separate preload env for device/graph VTCM;
+     `vtcm_size_for_tiling=8` is not a fix (8 MB > 4 MB).
+   - Qwen17 allocation traces showed no significant `aligned_alloc`/`posix_memalign`/`calloc`
+     spikes (trace11: malloc ~874k, calloc 1604, memalign 0, posix 7); the map spike came from
+     worker-thread `malloc` in Scudo secondary.
+   - `libLiteRtDispatch_Qualcomm.so` in some experimental Termux runtimes was stock/unpatched by
+     `libf6npu_patch.so`; only the APK path loads the helper. Do not mix runtimes.
+   - With `central_tiler_min_tiling=1`, Qwen3-1.7B removed the `std::bad_alloc` in
+     `graph_prepare` stage 1 (compile ~48 s) but then hit `q::flat_from_vtcm`
+     (`graph_prepare failed 12`) and fell back to CPU.
+   - Qwen3.5-4B tiling reproducer: `npu-diag/probe_ops/pattern_mulsum.tflite`
+     (Reshape -> duplicate Concat -> Reshape -> Mul(self) -> Sum axis=3). Without options:
+     `Tiling of op ... (q::Add)` and `(q::Mul)` 8192 sub-ops, tile `[1,8,2,32]`,
+     `in_runlist=79311`, 37632 vec, ~24 s. With
+     `QNN_FINALIZE_MULTI=central_tiler_min_tiling=1`: 0 tiling warnings,
+     `in_runlist=8851`, 1898 vec, ~8 s, correct output.
+   - A full Qwen3.5-4B run with `central_tiler_min_tiling=1` was interrupted by phone
+     overheating; no final prepare result was recorded.
+
+## Local Termux test environment
+
+- Runtime used for plugin test work (branch plugins around `8fc1df57`/later): check
+  `/data/data/com.termux/files/home/npu-diag/npu-runtime/` for the current directory
+  (`runtime-test-int16-nocopy`, `runtime-test-fafee-optkey`, etc.). Each should contain
+  `libLiteRtCompilerPlugin_Qualcomm.so`, `libLiteRt.so`, `libQnnHtp*`,
+  `libQnnHtpPrepare.so`, and `libLiteRtDispatch_Qualcomm.so`.
+- Generation command shape (verify exact scripts/parameters in `npu-diag/`):
+  ```bash
+  cd /data/data/com.termux/files/home/npu-diag
+  env LD_LIBRARY_PATH=<rt> ADSP_LIBRARY_PATH=<rt> \
+    LD_PRELOAD=$PWD/libqnn_soc_preload.so MAX_NUM_TOKENS=128 \
+    python3 run_gen.py /storage/emulated/0/Documents/llms/<model>.litertlm npu <rt> \
+    "prompt" 32
+  ```
+  Use a fresh `LITERT_CACHE_DIR` between tests; otherwise an old compiled context is reused.
+- Probe runner: `probe_run.py probe_ops/<x>.tflite <rt> <cache> --lib <rt>/libLiteRt.so
+  --dims ... --odims ...`; CPU reference uses the default `py018/litert_lm/liblitert-lm.so`
+  runtime.
+- `npu-diag/logs/` contains prior Qwen17/Qwen3.5-4B/2B logs, `Downloads` reports, pydump dumps,
+  allocation traces (`libmalloc_trace*.so`), and launch scripts. `npu-diag` is not in git.
+- `/tmp` is unavailable; `/data/data/com.termux/files/usr/tmp/opencode` may be cleaned.
+  Persist durable files under `npu-diag/`.
+
+## Next steps
+
+1. Read the current docs and check `git log --oneline -15` plus the two workflows
+   (`build_android.yaml`, `build_qnn_plugin.yaml`) before changing anything.
+2. Collect the latest on-device reports/logs for Qwen3.5-4B (Maven plugin and source-built
+   plugin) and list failing ops/types/shapes/partitions; do not rely only on old summaries.
+3. Analyze the Qwen3.5-4B `.litertlm` graph structure (subgraphs, op types, especially
+   `flat_from_vtcm`, `Concat`, `ElementWiseMultiply`/`Mul`, F32-weight FC, attention/rope,
+   quantize) and check missing op builders or V73 TCM/tiling issues.
+4. Check `const_prop_parallel_threads=0` on Qwen3-1.7B if still relevant; apply findings to
+   Qwen3.5-4B. Run Qwen3.5-4B with a fresh cache and `MAX_NUM_TOKENS=128` under the guard and
+   analyze the first real finalize/prepare failure.
+5. Fix the cheapest generic blockers first (QNN options, partitioning, minimal lowerings); do
+   not add patches unless a Maven-plugin option cannot solve it more simply.
+6. After Qwen3.5-4B compiles/runs on NPU: verify answer quality and FC scales; run 128/512/1024
+   and a benchmark; re-verify Gemma3-1B SRQ; integrate only verified changes into the APK
+   workflow, bump `versionCode` (next beta.11), update `scripts/verify_f6_apk.py`, and update
+   `README.md`, `F6_NPU.md`, and the `docs/` pages.
