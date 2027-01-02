@@ -4,11 +4,11 @@ This is the technical handoff for continuing the experimental `f6-npu` work in
 `/data/data/com.termux/files/home/gallery_f6`. Read [README.md](README.md),
 [F6_NPU.md](F6_NPU.md), and the `docs/` pages before continuing:
 
-- [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) — hardware, runtime versions, pinned hashes,
+- [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) - hardware, runtime versions, pinned hashes,
   model/allowlist facts.
-- [docs/DECISIONS.md](docs/DECISIONS.md) — engineering decision log (D1–D9).
-- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — symptom-to-fix reference.
-- [docs/TESTING.md](docs/TESTING.md) — what CI checks and what still needs a device.
+- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D9).
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - symptom-to-fix reference.
+- [docs/TESTING.md](docs/TESTING.md) - what CI checks and what still needs a device.
 
 The notes below are investigation context, not proof of an APK fix. Items not marked verified
 still require on-device or Termux validation.
@@ -55,9 +55,10 @@ still require on-device or Termux validation.
 - The app has in-app logcat/diagnostics (no `adb` needed), a foreground compile service, a
   crash-safe compile journal, and beta.10's **Compile NPU model** dialog in the navigation
   drawer. See [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) for details.
-- Because beta.9 and beta.10 share versionCode 60, verify the installed build from diagnostics
-  (`app=1.0.23 (60)` plus the `f6_patch` line and compile UI) rather than assuming an over-install
-  happened.
+- Because beta.9 and beta.10 share versionName `1.0.23` and versionCode `60`, the report line
+  `app=1.0.23 (60) fork=f6-npu` alone does not distinguish them. Check the compile UI as well:
+  beta.10 has the **Compile NPU model** dialog in the navigation drawer. Do not assume an
+  over-install happened just because the version code matches.
 
 ## Verified history vs open state
 
@@ -77,8 +78,8 @@ Verified in repository docs/CI/on-device diagnostics (details and links in
   chat, and benchmark are still **pending**.
 - D8: beta.10 moved compilation to the drawer dialog; CI passed.
 - D9: Qwen3-1.7B and Qwen3.5-4B fail QNN prepare on the Maven plugin (on-device beta.10 reports
-  recorded in `F6_NPU.md`); Qwen3.5-2B is documented as failing but no exact per-op error is in
-  `F6_NPU.md`.
+  recorded in `F6_NPU.md`); the baseline README lists Qwen3.5-2B as failing, but no exact per-op
+  error is recorded in `F6_NPU.md`.
 
 ## Qwen investigation notes
 
@@ -93,13 +94,13 @@ before relying on them:
      noted: `q::Concat` 32 MB `[1,32,1024,128]` and 16 MB `[1,32,16,4096]`,
      `q::Mul [1024,16,2,128]` (8192 sub-ops), `q::ConvLayer.fpmatmul` (9216 sub-ops).
    - Qwen3.5-2B: handoff notes describe ~25,703 ops in SG0, many concats (1175 two-input,
-     36×16-input, 20×4-input), axes 2/3/1, and F32-weight FC `[32,2560]`. A specific beta.10
+     36x16-input, 20x4-input), axes 2/3/1, and F32-weight FC `[32,2560]`. A specific beta.10
      failure report is not in `F6_NPU.md`.
 
 2. **Source-built plugin (`build_qnn_plugin.yaml`, scripts in `scripts/`)** applies generic
    patches:
-   - `dynamic_update_slice_op_builder.cc` — DUS lowering via ScatterElements/copy.
-   - `fully_connected_op_builder.cc` — INT16 a16w8 FC instead of FP16/HMX (FP16/HMX on V73
+   - `dynamic_update_slice_op_builder.cc` - DUS lowering via ScatterElements/copy.
+   - `fully_connected_op_builder.cc` - INT16 a16w8 FC instead of FP16/HMX (FP16/HMX on V73
      produced all-zero results in experiments), plus splitting FC with `N > 32768` into balanced
      chunks (with `QNN_OP_CONCAT` and `CreateStaticTensorWithSuffix(..., copy_data=false)`).
    - `cumsum_op_builder.cc`, `patch_select_op_builder.py`,
@@ -116,7 +117,7 @@ before relying on them:
 
 3. **Hexagon V73 / QNN specifics recorded in the handoff**:
    - Per-channel INT16 FC with `N > 32768` broke (`q::NullRequant`, all-zero, or
-     `std::bad_alloc`); `N ≤ 32768` was correct.
+     `std::bad_alloc`); `N <= 32768` was correct.
    - More than roughly 54 unique QNN contexts / insufficient DSP memory led to
      `qnn_partition_27` DMA 1003 or `Error 6020`.
    - With `max_num_tokens=2048`, QNN TCM migration gave
@@ -163,7 +164,7 @@ before relying on them:
      `graph_prepare` stage 1 (compile ~48 s) but then hit `q::flat_from_vtcm`
      (`graph_prepare failed 12`) and fell back to CPU.
    - Qwen3.5-4B tiling reproducer: `npu-diag/probe_ops/pattern_mulsum.tflite`
-     (Reshape → duplicate Concat → Reshape → Mul(self) → Sum axis=3). Without options:
+     (Reshape -> duplicate Concat -> Reshape -> Mul(self) -> Sum axis=3). Without options:
      `Tiling of op ... (q::Add)` and `(q::Mul)` 8192 sub-ops, tile `[1,8,2,32]`,
      `in_runlist=79311`, 37632 vec, ~24 s. With
      `QNN_FINALIZE_MULTI=central_tiler_min_tiling=1`: 0 tiling warnings,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check relative Markdown links and heading anchors in repository documentation.
+"""Check relative Markdown links, heading anchors, and text hygiene in docs.
 
 Usage:
   python3 docs/scripts/check_links.py [ROOT]
@@ -8,6 +8,10 @@ Scans README.md, F6_NPU.md, HANDOFF.md, and docs/**/*.md by default. External
 links (http/https/mailto) are ignored. Relative file links are resolved from
 the containing document; fragment-only and cross-file .md links are checked
 against GitHub-style heading slugs.
+
+It also scans those Markdown files and this checker for non-ASCII characters
+and disallowed control characters, so invisible, bidirectional, or mixed
+Unicode punctuation cannot slip back into the documentation.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -65,6 +70,30 @@ def doc_files(root: Path) -> list[Path]:
     if docs.is_dir():
         files.extend(sorted(docs.rglob("*.md")))
     return files
+
+
+def check_unicode(root: Path, files: list[Path]) -> list[str]:
+    errors: list[str] = []
+    for path in files:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        try:
+            display = path.resolve().relative_to(root.resolve())
+        except ValueError:
+            display = path
+        for lineno, line in enumerate(text.split("\n"), start=1):
+            for col, ch in enumerate(line, start=1):
+                code = ord(ch)
+                if (
+                    code > 0x7E
+                    or (code < 0x20 and ch not in ("\n", "\t"))
+                    or code == 0x7F
+                ):
+                    name = unicodedata.name(ch, "UNKNOWN")
+                    errors.append(
+                        f"{display}:{lineno}:{col}: forbidden character "
+                        f"U+{code:04X} ({name})"
+                    )
+    return errors
 
 
 def parse_target(raw: str) -> str:
@@ -142,11 +171,31 @@ def check(root: Path) -> list[str]:
 
 def main() -> int:
     root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
-    errors = check(root)
-    if errors:
-        print(f"FAIL: {len(errors)} broken link/anchor(s):", file=sys.stderr)
-        for error in errors:
+    link_errors = check(root)
+    markdown_files = doc_files(root)
+    unicode_targets = markdown_files + [Path(__file__).resolve()]
+    unicode_errors = check_unicode(root, unicode_targets)
+    print(
+        f"Unicode scan: {len(markdown_files)} Markdown files + "
+        f"docs/scripts/check_links.py: "
+        + (
+            "OK (ASCII only; no control or bidi characters)."
+            if not unicode_errors
+            else f"FAIL ({len(unicode_errors)} forbidden character(s))."
+        )
+    )
+    if link_errors:
+        print(f"FAIL: {len(link_errors)} broken link/anchor(s):", file=sys.stderr)
+        for error in link_errors:
             print(f"  {error}", file=sys.stderr)
+    if unicode_errors:
+        print(
+            f"FAIL: {len(unicode_errors)} forbidden Unicode/control character(s):",
+            file=sys.stderr,
+        )
+        for error in unicode_errors:
+            print(f"  {error}", file=sys.stderr)
+    if link_errors or unicode_errors:
         return 1
     print("OK: all relative links and anchors resolve.")
     return 0

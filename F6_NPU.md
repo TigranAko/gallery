@@ -38,7 +38,7 @@ For the user overview see [README.md](README.md). Device/runtime facts are in
     patching, the patched JNI SHA-256 and the NOP in the final APK.
   - **LiteRT NPU runtime Qualcomm** `2.5.0`: `libLiteRtCompilerPlugin_Qualcomm.so` (contains
     SM8635) and `libLiteRtDispatch_Qualcomm.so`. At build time
-    `scripts/patch_f6_qnn_plugin.py` patches the compiler plugin at `0x5d610` (`b.ne 0x5d724` →
+    `scripts/patch_f6_qnn_plugin.py` patches the compiler plugin at `0x5d610` (`b.ne 0x5d724` ->
     `b 0x5d724`) so `BuildDynamicUpdateSliceOp` always rejects `DynamicUpdateSlice` and TFLite's
     CPU kernel updates the KV cache instead. The plugin's built-in DUS lowering is Gemma2-only
     (time axis dim 1): for Gemma3 K `[1,1,1280,256]` / V `[1,1,256,1280]` it overwrites every KV
@@ -51,7 +51,7 @@ For the user overview see [README.md](README.md). Device/runtime facts are in
   - **`libf6npu_patch.so`** (built from `Android/src/app/src/main/cpp/f6_npu_patch.c` with
     `scripts/build_f6_npu_patch.sh`): loaded from `F6NpuPatch` before any NPU `Engine` is created
     (compile, chat or benchmark). It flips the QNN 2.53 SM8635 `SocInfo` FP16 capability byte
-    (`+0x2d`, `0 → 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
+    (`+0x2d`, `0 -> 1`) in `libQnnHtpPrepare.so`. Without this patch QNN's offline op validator
     rejects float/INT16 ops with `The SocModel doesn't support FP16` (`error=3110`), so the
     compiler plugin falls back to CPU. It also patches the Qualcomm dispatch `2.5.0` interface
     table (`invocation_context_set_options`, 25th entry point) so per-run `LiteRtOptions`
@@ -66,7 +66,7 @@ For the user overview see [README.md](README.md). Device/runtime facts are in
     `LiteRtDispatchQueryInterface` / `LiteRtCompilerPluginQueryInterface` entry points.
 - In-app diagnostics (`common/NpuDiagnostics.kt`):
   - Continuously captures this app's own logcat without `adb` or `READ_LOGS`.
-  - **Settings → Save diagnostic logs** writes device info, native library hashes and the app
+  - **Settings -> Save diagnostic logs** writes device info, native library hashes and the app
     logcat to public `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore.
   - Chat initialization errors automatically save a report as well.
 - **Compile NPU model** (navigation drawer, next to Settings and Models):
@@ -90,15 +90,15 @@ For the user overview see [README.md](README.md). Device/runtime facts are in
   - Close other heavy apps before compiling. A 1B SRQ JIT compile can use several GB of RAM and take
     minutes.
 - SRQ / Q8 model pipeline scripts live in [`scripts/`](scripts/):
-  - `pack_f6_q8_model.py` — repack the public Q8 `.task` into `.litertlm`.
-  - `prune_q8_sigs.py`, `q8_calibrate.py`, `calib_tokens.json` — signature pruning and
+  - `pack_f6_q8_model.py` - repack the public Q8 `.task` into `.litertlm`.
+  - `prune_q8_sigs.py`, `q8_calibrate.py`, `calib_tokens.json` - signature pruning and
     calibration of the Q8 TFLite graph.
-  - `q8_srq_quantize.py` — SRQ recipe (INT16 activations / INT8 weights) via
+  - `q8_srq_quantize.py` - SRQ recipe (INT16 activations / INT8 weights) via
     `litert_quantizer` 0.13.0.
   - `fix_signature_io.py`, `make_kv_io_int16.py`, `optimize_srq_embed.py`,
-    `swap_dus_pairs.py`, `fast_tflite.py` — signature I/O fixes (FLOAT32 mask/logits, INT16
+    `swap_dus_pairs.py`, `fast_tflite.py` - signature I/O fixes (FLOAT32 mask/logits, INT16
     KV cache I/O), embedding ROPE removal to 53 QNN contexts, and adjacent KV DUS pairs.
-  - `patch_f6_model.py` — small-VTCM / reduced-prefill FlatBuffer patcher for existing Gemma3
+  - `patch_f6_model.py` - small-VTCM / reduced-prefill FlatBuffer patcher for existing Gemma3
     NPU models.
 
 ## Compatibility note
@@ -142,7 +142,7 @@ is in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ## Build
 
-Build and workflow trigger instructions are in [README.md → Build](README.md#build). The
+Build and workflow trigger instructions are in [README.md -> Build](README.md#build). The
 workflow uses the `com.google.aiedge.gallery` package ID and stable signing when
 `F6_KEYSTORE_BASE64` is configured; otherwise CI falls back to debug signing. The fork still
 labels builds **beta** until NPU chat, NPU compile and the benchmark are verified on the physical
@@ -150,13 +150,13 @@ Poco F6.
 
 ## Test on the device
 
-Follow [README.md → Test it](README.md#test-it) and the
+Follow [README.md -> Test it](README.md#test-it) and the
 [on-device verification checklist](docs/TESTING.md#on-device-verification-checklist). For
 symptom-specific fixes see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ## Automated checks (no device required)
 
-See [docs/TESTING.md → Automated checks](docs/TESTING.md#automated-checks-no-device) for what
+See [docs/TESTING.md -> Automated checks](docs/TESTING.md#automated-checks-no-device) for what
 `build_android.yaml`, `F6NpuAllowlistTest`, and `scripts/verify_f6_apk.py` check. These checks
 validate packaging/configuration, but they cannot execute the Hexagon DSP. Real on-device NPU
 verification is still required.

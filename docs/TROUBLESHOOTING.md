@@ -5,21 +5,23 @@
 [`docs/DEVICE_NOTES.md`](DEVICE_NOTES.md). Verification expectations are in
 [`docs/TESTING.md`](TESTING.md).
 
-Related documents: [README](../README.md) · [DECISIONS](DECISIONS.md) ·
-[DEVICE_NOTES](DEVICE_NOTES.md) · [TESTING](TESTING.md) · [F6_NPU.md](../F6_NPU.md)
+Related documents: [README](../README.md) | [DECISIONS](DECISIONS.md) |
+[DEVICE_NOTES](DEVICE_NOTES.md) | [TESTING](TESTING.md) | [F6_NPU.md](../F6_NPU.md)
 
 ## Collect diagnostics first
 
 You do not need `adb` or `READ_LOGS`. The fork captures its own logcat and writes reports to
 public `Downloads`:
 
-1. Open **Settings → Save diagnostic logs**.
+1. Open **Settings -> Save diagnostic logs**.
 2. Look for `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt`.
 3. Compile runs also write reports automatically:
    - `npu-compile` on success,
    - `npu-compile-failed` on failure,
    - `npu-compile-aborted` on the next launch when a previous compile did not finish cleanly.
 4. In the report, check:
+   - `app=1.0.23 (60) fork=f6-npu` (current builds; beta.9 and beta.10 share this line, so use
+     the compile UI to distinguish beta.10),
    - `f6_patch=...` (expected on Poco F6: `loaded+options_shim`),
    - `compiler_plugins_applied`, `qnn_contexts_created`, `serialized_context_bins`,
      `no_compiler_library_dir_set`, failed ops, `QnnGraph_finalize` status,
@@ -41,7 +43,7 @@ the report includes its relevant sections.
 | Compile seems to reuse an old broken graph | Stale compile cache | [Stale cache](#stale-compile-cache) |
 | Qwen model compile fails in QNN prepare | Known limitation of the Maven plugin | [Qwen models](#qwen-models-fail-to-compile) |
 | Compile process killed / no report / `npu-compile-aborted` | LMK, memory/thermal pressure, or native crash | [Compile aborted](#compile-aborted-or-process-killed) |
-| NPU runtime cannot load / `avc: denied` | Firmware/SELinux restriction | [Firmware and SELinux](#firmware-and-selinux-limitations) |
+| NPU runtime cannot load on some firmware | Possible firmware/SELinux restriction | [Firmware and SELinux](#firmware-and-selinux-limitations) |
 
 ## No compiler library dir set / silent CPU fallback
 
@@ -82,7 +84,7 @@ Node number 79 (DELEGATE) failed to invoke
 [D6](DECISIONS.md#d6-qualcomm-dispatch-run-options-shim).
 
 **How to check.**
-- Report line `f6_patch=...`: expected `loaded+options_shim` on Poco F6 (API ≥ 31,
+- Report line `f6_patch=...`: expected `loaded+options_shim` on Poco F6 (API >= 31,
   `Build.SOC_MODEL=SM8635`).
 - If it says `not applicable`, `not loaded`, or only `loaded`, the helper/shim is not active.
 - Check the APK report includes the expected `libf6npu_patch.so` size/hash from
@@ -198,8 +200,9 @@ beta.10 examples on the Maven plugin:
   `0 compiler plugins were applied successfully` (report `20261227-183144-npu-compile-failed`).
 - `Qwen3.5-4B_int8.litertlm`: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` failed on
   `q::flat_from_vtcm` (`0x3ea`) (report `20261227-183641-npu-compile-aborted`).
-- Current docs also list Qwen3.5-2B/4B as failing in QNN prepare on the Maven plugin; a specific
-  per-op error for 2B is not recorded in `F6_NPU.md`.
+- The baseline README at `9635dd39` listed Qwen3.5-2B/4B as failing in QNN prepare on the Maven
+  plugin; `F6_NPU.md` has concrete beta.10 reports only for Qwen3-1.7B and Qwen3.5-4B, and no
+  per-op error for the 2B model.
 
 **Cause.** Known limitation of the Maven 2.5.0 compiler plugin on V73; the branch's source-built
 plugin workflow and patches are experimental and not integrated into the APK. See
@@ -229,7 +232,7 @@ foreground service, compile journal, and native crash markers. See
 **How to check.**
 - Inspect the aborted report's compile journal (`event=finished` missing), native crash marker
   section, `mem_avail_mb`, and the report reason.
-- Check free storage/RAM before retrying (compile UI requires at least 1 GiB or 2× model size
+- Check free storage/RAM before retrying (compile UI requires at least 1 GiB or 2x model size
   free storage, and at least 512 MiB available RAM).
 
 **What to do.**
@@ -242,16 +245,17 @@ foreground service, compile journal, and native crash markers. See
 
 ## Firmware and SELinux limitations
 
-**Symptom.** The NPU runtime cannot load, or diagnostics/logcat contain `avc: denied` lines
-related to vendor DSP/sysfs paths.
+**Symptom.** The NPU runtime cannot load on some firmware; a possible cause is a firmware/SELinux
+policy denying vendor DSP/sysfs access.
 
 **Cause.** Some firmware/SELinux policies deny access to vendor DSP or sysfs paths. Firmware is
-not pinned or verified by this fork. No unsigned-PD-specific workaround is documented in this
-repository. See [DEVICE_NOTES](DEVICE_NOTES.md#firmware-and-hardware-limitations).
+not pinned or verified by this fork. No unsigned-PD-specific workaround exists in this repository.
+See [DEVICE_NOTES](DEVICE_NOTES.md#firmware-and-hardware-limitations).
 
 **How to check.**
-- Search the diagnostic report logcat for `avc: denied`, library load errors, or QNN/vendor
-  initialization failures.
+- The app report contains only the app's own logcat (filtered with `--pid`), not kernel audit
+  records; check `avc: denied` lines separately with `adb logcat` or kernel logs on the device.
+- Also search the report logcat for library load errors or QNN/vendor initialization failures.
 - Confirm the device is a Poco F6 (SM8635) and the APK library hashes match
   [DEVICE_NOTES](DEVICE_NOTES.md#runtime-stack).
 

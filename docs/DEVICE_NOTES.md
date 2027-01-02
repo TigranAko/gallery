@@ -1,12 +1,12 @@
-# Device notes — Poco F6 (SM8635, Hexagon v73)
+# Device notes - Poco F6 (SM8635, Hexagon v73)
 
 > **Scope.** This fork targets one device: the Poco F6 with SM8635 and Hexagon v73. It is not a
 > universal Android NPU build. Other devices, SoCs, Android versions, and firmware are unsupported
 > and unverified. See the [compatibility checklist](../README.md#compatibility-checklist) and the
 > disclaimer in the [README](../README.md#scope-and-status).
 
-Related documents: [README](../README.md) ·
-[DECISIONS](DECISIONS.md) · [TROUBLESHOOTING](TROUBLESHOOTING.md) · [TESTING](TESTING.md) ·
+Related documents: [README](../README.md) |
+[DECISIONS](DECISIONS.md) | [TROUBLESHOOTING](TROUBLESHOOTING.md) | [TESTING](TESTING.md) |
 [F6_NPU.md](../F6_NPU.md)
 
 ## Target hardware and OS
@@ -14,7 +14,7 @@ Related documents: [README](../README.md) ·
 | Item | Value in this repository | Status |
 | --- | --- | --- |
 | Device | Poco F6 | The only target; not universal. |
-| SoC | `SM8635` | `F6NpuPatch` checks `Build.SOC_MODEL` equals `SM8635` (case-insensitive) and API level ≥ 31. |
+| SoC | `SM8635` | `F6NpuPatch` checks `Build.SOC_MODEL` equals `SM8635` (case-insensitive) and API level >= 31. |
 | NPU | Qualcomm Hexagon v73 | QNN V73 libraries are packaged. |
 | VTCM | 4 MB | SM8550 precompiled contexts requesting 8 MB fail on SM8635 (QNN context error `5005`). |
 | Reported test phone | Android 16, 12 GB RAM | From the handoff notes; not enforced by code and not a compatibility guarantee. |
@@ -69,7 +69,7 @@ Build-time binary patches, verified by script and APK checks:
 | --- | --- |
 | `liblitertlm_jni.so` | NOP at offset `0x5eb414` (replaces a conditional branch) so `nativeLibraryDir` is always passed as the compiler-plugin directory. |
 | `libLiteRtCompilerPlugin_Qualcomm.so` | Branch at `0x5d610` changed from `b.ne 0x5d724` to `b 0x5d724` so `DynamicUpdateSlice` always takes the error path and stays on the TFLite CPU kernel. |
-| `libQnnHtpPrepare.so` (in memory) | `libf6npu_patch.so` flips the SM8635 `SocInfo` FP16 capability byte at `+0x2d` (`0` → `1`) before QNN initialization. |
+| `libQnnHtpPrepare.so` (in memory) | `libf6npu_patch.so` flips the SM8635 `SocInfo` FP16 capability byte at `+0x2d` (`0` -> `1`) before QNN initialization. |
 | `libLiteRtDispatch_Qualcomm.so` interface | `libf6npu_patch.so` replaces the `invocation_context_set_options` slot with a shim that maps status `6` (`NotFound`) to `5` (`Unsupported`). |
 
 These offsets and hashes are version-specific. Do not update QNN, LiteRT-LM, or the NPU runtime
@@ -89,8 +89,38 @@ The `qualcomm_hexagon_v73` device group lists `sm8550`, `sm8550p`, and `sm8635`.
 validates the SM8635 path; SM8550/SM8550p are present in the group from the upstream model entry
 and are not a support claim for this fork.
 
+Relevant excerpt from `model_allowlists/1_0_23.json` (metadata fields not needed for SoC
+selection are omitted; the upstream file is parsed by Gson in lenient mode and contains trailing
+commas, so a strict JSON parser may reject the full file):
+
+```json
+    {
+      "name": "Gemma3-1B-IT NPU",
+      "modelId": "litert-community/Gemma3-1B-IT",
+      "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+      "sizeInBytes": 690143232,
+      "defaultConfig": {
+        "maxTokens": 1024,
+        "accelerators": "npu"
+      },
+      "deviceRequirement": "qualcomm_hexagon_v73",
+      "socToModelFiles": {
+        "sm8550": {
+          "modelFile": "Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+          "url": "https://modelscope.cn/models/litert-community/Gemma3-1B-IT/resolve/main/Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm",
+          "sizeInBytes": 690143232
+        },
+        "sm8635": {
+          "modelFile": "Gemma3-1B-IT_q8_srq_sm8635.litertlm",
+          "url": "https://github.com/TigranAko/gallery/releases/download/f6-npu-models-v1/Gemma3-1B-IT_q8_srq_sm8635.litertlm",
+          "sizeInBytes": 1024721184
+        }
+      }
+    }
+```
+
 The `model_allowlists/1_0_23.json` description text still refers to
-`Settings → Compile model for this NPU`. Since beta.10, the actual UI is **Compile NPU model** in
+`Settings -> Compile model for this NPU`. Since beta.10, the actual UI is **Compile NPU model** in
 the navigation drawer. The allowlist description was not changed by this documentation work.
 
 The large model asset is assembled from release parts by
@@ -100,18 +130,21 @@ size and SHA-256 above, uploads the final asset, and deletes the parts.
 ## Firmware and hardware limitations
 
 - **Firmware/SELinux is not pinned or verified.** Some firmware/SELinux policies may deny access to
-  vendor DSP/sysfs paths. The app captures `avc: denied` lines in its diagnostics. If the NPU
-  runtime cannot load on such firmware, use the CPU backend and attach the diagnostic report to a
-  bug report. No unsigned-PD-specific code or workaround is present in this repository.
+  vendor DSP/sysfs paths. The app's diagnostics capture only this app's own logcat
+  (`logcat ... --pid=<app pid>`); they do not collect kernel audit `avc: denied` records. Check
+  those separately with `adb logcat` or kernel logs if needed. If the NPU runtime cannot load on
+  such firmware, use the CPU backend and attach the diagnostic report to a bug report. No
+  unsigned-PD-specific code or workaround is present in this repository.
 - **VTCM size matters.** SM8635 has 4 MB VTCM. Precompiled SM8550 artifacts request 8 MB and fail
   with `Request feature vtcm size with value 8388608 unsupported`, `Failed to create context from
   binary with err 0x138d`, and `Failed to create QNN context: 5005`.
 - **QNN 2.53 FP16 metadata is wrong for SM8635.** QNN marks SM8635 as non-FP16; without the
   runtime helper patch, the offline validator rejects float/INT16 ops with `error=3110` and the
   plugin falls back to CPU. The helper must be loaded before any NPU engine is created.
-- **Memory and thermal pressure.** The app's compile UI warns that a first compile can take
-  1–10 minutes and several GB of RAM; `F6_NPU.md` warns that a full 1B compile can consume several
-  GB of RAM/IOVA and trigger the Android low-memory killer. Close other heavy apps and do not run
+- **Memory and thermal pressure.** The compile UI says: "The first compile can take 1-10 minutes
+  and several GB of RAM; close other apps and keep the app in the foreground notification while it
+  compiles (you can turn the screen off)." `F6_NPU.md` notes that a full 1B compile can consume
+  ~9 GB RAM/IOVA and trigger the Android low-memory killer. Close other heavy apps and do not run
   concurrent QNN compiles. The local `scripts/guard_npu_run.py` helper exists for Termux-side
   heavy tests with thermal/memory limits; it is not part of the APK.
 - **4B models may not fit.** `F6_NPU.md` notes that a 4B model such as Qwen3.5-4B has no ready-made
@@ -121,8 +154,13 @@ size and SHA-256 above, uploads the final asset, and deletes the parts.
 
 ## Diagnostics to inspect
 
-- **Settings → Save diagnostic logs** writes
+- **Settings -> Save diagnostic logs** writes
   `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore (no `adb` needed).
+- Reports start with the literal header `Gallery F6 NPU diagnostics` and contain the sections
+  `== Device ==`, `== Native libraries ==`, `== Key library hashes ==`,
+  `== NPU compile journal ==`, `== Native crash markers ==`, and `== Logcat (this app only) ==`.
+  The app line is formatted as `app=<versionName> (<versionCode>) fork=f6-npu`; current builds
+  report `app=1.0.23 (60) fork=f6-npu`.
 - Compile reports use reasons `npu-compile`, `npu-compile-failed`, or `npu-compile-aborted`
   (the last is generated on the next launch if a previous compile did not finish cleanly).
 - Reports include device/SoC/Android/ABI info, memory, native library sizes and SHA-256 hashes,

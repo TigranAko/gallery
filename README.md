@@ -1,4 +1,4 @@
-# AI Edge Gallery — Poco F6 (SM8635) NPU fork
+# AI Edge Gallery - Poco F6 (SM8635) NPU fork
 
 > **Unofficial experimental fork.** Not affiliated with or endorsed by Google, Qualcomm, or Xiaomi.
 > The upstream project is [google-ai-edge/gallery](https://github.com/google-ai-edge/gallery).
@@ -33,8 +33,8 @@ general-purpose NPU build of Gallery.
   correct plain/one-word/number-list answers, and KV updates limited to the requested position.
 - The SM8635 model `Gemma3-1B-IT_q8_srq_sm8635.litertlm` is published in the
   [`f6-npu-models-v1`](https://github.com/TigranAko/gallery/releases/tag/f6-npu-models-v1)
-  release without a Hugging Face token. Its size and SHA-256 are pinned by the allowlist test and
-  the model assembly workflow.
+  release without a Hugging Face token. Its size is asserted by the allowlist test, and its size
+  and SHA-256 are pinned by the model assembly workflow.
 - Beta.10 is present in the branch: the **Compile NPU model** dialog moved from Settings to the
   navigation drawer. The branch also contains experimental source-built QNN compiler plugin
   tooling and workflows that are **not** integrated into the APK build.
@@ -47,7 +47,8 @@ general-purpose NPU build of Gallery.
 - Benchmarks have **not** been measured in this repository. There is no `docs/BENCHMARKS.md`, and
   no throughput or latency numbers are claimed here.
 - NPU compilation of other `.litertlm` models fails in QNN prepare on the Maven plugin used by the
-  APK. Qwen3-1.7B, Qwen3.5-4B, and Qwen3.5-2B are documented as failing; see
+  APK. Recorded beta.10 reports cover Qwen3-1.7B and Qwen3.5-4B; the baseline README at `9635dd39`
+  also listed Qwen3.5-2B as failing, though `F6_NPU.md` has no per-op failure record for 2B. See
   [What to expect and known limitations](#what-to-expect-and-known-limitations) and
   [docs/DECISIONS.md](docs/DECISIONS.md#d9-qwen-model-compile-failures).
 - Firmware and SELinux behavior, thermal behavior, long-prompt stability, and any other
@@ -104,7 +105,7 @@ The SM8635 model has no embedded QNN contexts; it is JIT-compiled on the phone w
 model** from the navigation drawer. The model is distributed without a Hugging Face token. Its
 SHA-256 is `16430b9e535c072ded4010bc92506d0c75837d4ad0e4624ca743a656e493e682`.
 
-The fork also contains in-app diagnostics without `adb` (**Settings → Save diagnostic logs**),
+The fork also contains in-app diagnostics without `adb` (**Settings -> Save diagnostic logs**),
 a persistent NPU compile cache (`files/npu_compile_cache_v2`), a foreground compile service with
 a crash-safe journal and native crash markers, and SRQ/Q8 model tooling in `scripts/`. The full
 stack details are in [`F6_NPU.md`](F6_NPU.md); the reasoning and verification record are in
@@ -171,7 +172,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what CI verifies without a device.
 4. In the model settings choose the **NPU** accelerator, start a chat, and test short and long
    prompts. Expected NPU chat report signals include `f6_patch=loaded+options_shim`, no
    `Failed to find Qualcomm options in LiteRtOptions`, and correct answers (not beta.8
-   gibberish). If initialization fails, use **Settings → Save diagnostic logs** and inspect
+   gibberish). If initialization fails, use **Settings -> Save diagnostic logs** and inspect
    `Downloads/gallery-f6-diagnostics-*.txt`.
 5. Run the benchmark on NPU and confirm it completes without errors. Benchmarks have not yet been
    recorded in this repository, so there are no reference numbers to compare against yet.
@@ -186,8 +187,10 @@ Full manual verification criteria are in
   beta.9/beta.10. Termux validation of the beta.9 DUS fix produced 53 QNN contexts and correct
   answers, but that is not an on-device result.
 - **Only Poco F6 / SM8635 / Hexagon v73 is targeted.** Other devices and firmware are unsupported.
-  Some firmware/SELinux policies may deny vendor DSP/sysfs paths; the app records `avc: denied`
-  lines in diagnostics. If the NPU runtime cannot load on such firmware, use the CPU backend.
+  Some firmware/SELinux policies may deny vendor DSP/sysfs paths. The app's diagnostic report
+  contains only this app's own logcat, so kernel audit `avc: denied` messages are not captured;
+  check them separately with `adb logcat` or kernel logs if needed. If the NPU runtime cannot load
+  on such firmware, use the CPU backend.
 - **Pinned native stack.** `libf6npu_patch.so` patches exact offsets in QNN `2.53.0`
   `libQnnHtpPrepare.so` and the Qualcomm dispatch `2.5.0` interface table. Do not update QNN or
   the NPU runtime without revalidating offsets and library hashes. QNN `2.53.0` marks SM8635 as
@@ -200,7 +203,7 @@ Full manual verification criteria are in
   | `Gemma3-1B-IT_q8_srq_sm8635.litertlm` | Termux-validated with beta.9; on-device beta.9/beta.10 pending | Expected 53 QNN contexts with the patched Maven plugin. |
   | `Qwen3_1.7B.litertlm` | Fails QNN prepare on the Maven plugin | Beta.10 report: `q::QNN_RmsNorm`, `QnnGraph_finalize status 0x3ea`, 0 plugins applied. |
   | `Qwen3.5-4B_int8.litertlm` | Fails QNN prepare on the Maven plugin | Beta.10 report: `qnn_partition_1` failed on `q::flat_from_vtcm` (`0x3ea`); may not fit a 12 GB phone as an on-device JIT compile. |
-  | `Qwen3.5-2B_int8.litertlm` | Documented as failing QNN prepare on the Maven plugin | The current docs name it as failing; a specific per-op error code is not recorded in `F6_NPU.md`. |
+  | `Qwen3.5-2B_int8.litertlm` | Reported as failing QNN prepare on the Maven plugin | The baseline README and handoff notes list it as failing; a specific per-op error code is not recorded in `F6_NPU.md`. |
   | `Gemma3-1B-IT_q4_ekv1280_sm8550.litertlm` | Not for SM8635 | Precompiled contexts need 8 MB VTCM; SM8635 has 4 MB and fails with QNN context error `5005`. |
 
 - **Experimental source-built plugin is not in the APK.** `build_qnn_plugin.yaml` and the
@@ -221,8 +224,8 @@ Full manual verification criteria are in
 | --- | --- |
 | [`F6_NPU.md`](F6_NPU.md) | Deep technical description of the native stack, patches, compatibility notes, and full version history. |
 | [`docs/DEVICE_NOTES.md`](docs/DEVICE_NOTES.md) | Device/hardware requirements, pinned runtime/library hashes, model and allowlist details, firmware notes. |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Engineering decision log: Problem → Consequence → Cause → Fix → Verification → Conclusion, with an index table. |
-| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Symptom/error text → cause → how to check → what to do. |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Engineering decision log: Problem -> Consequence -> Cause -> Fix -> Verification -> Conclusion, with an index table. |
+| [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Symptom/error text -> cause -> how to check -> what to do. |
 | [`docs/TESTING.md`](docs/TESTING.md) | What CI checks without a device, what must be verified manually, and the on-device checklist. |
 | [`HANDOFF.md`](HANDOFF.md) | Current technical handoff and open Qwen investigation notes. |
 | [`docs/release-notes/v1.0.23-f6-npu-beta.1.md`](docs/release-notes/v1.0.23-f6-npu-beta.1.md), [`docs/release-notes/v1.0.23-f6-npu-beta.2.md`](docs/release-notes/v1.0.23-f6-npu-beta.2.md) | Early beta release notes; later beta history is recorded in [`F6_NPU.md`](F6_NPU.md#status). |

@@ -1,12 +1,12 @@
 # Engineering decisions
 
 This log records the engineering decisions made while bringing the Hexagon v73 NPU up on the
-Poco F6 (SM8635). Each entry follows the same structure: **Problem → Consequence → Cause → Fix →
-Verification → Conclusion**. Facts are taken from this repository's code, workflows, scripts,
+Poco F6 (SM8635). Each entry follows the same structure: **Problem -> Consequence -> Cause -> Fix ->
+Verification -> Conclusion**. Facts are taken from this repository's code, workflows, scripts,
 release notes, and git history. Items that still require on-device verification are marked.
 
-Related documents: [README](../README.md) · [DEVICE_NOTES](DEVICE_NOTES.md) ·
-[TROUBLESHOOTING](TROUBLESHOOTING.md) · [TESTING](TESTING.md) · [F6_NPU.md](../F6_NPU.md)
+Related documents: [README](../README.md) | [DEVICE_NOTES](DEVICE_NOTES.md) |
+[TROUBLESHOOTING](TROUBLESHOOTING.md) | [TESTING](TESTING.md) | [F6_NPU.md](../F6_NPU.md)
 
 ## Index
 
@@ -41,7 +41,7 @@ SM8550 contexts request 8 MB. The model artifact was selected only by the device
 group, not by SoC-specific model files.
 
 **Fix.** Add `socToModelFiles` mappings in `model_allowlists/1_0_23.json`:
-- `sm8635` → `Gemma3-1B-IT_q8_srq_sm8635.litertlm` (1,024,721,184 bytes) from GitHub Release
+- `sm8635` -> `Gemma3-1B-IT_q8_srq_sm8635.litertlm` (1,024,721,184 bytes) from GitHub Release
   `f6-npu-models-v1`, JIT-compiled on device with **Compile NPU model**.
 - `sm8550` keeps the precompiled ModelScope model.
 - `sm8635` added to the `qualcomm_hexagon_v73` device-requirement group.
@@ -69,7 +69,7 @@ fell back to CPU.
 
 **Fix.** Add `libf6npu_patch.so` (source `Android/src/app/src/main/cpp/f6_npu_patch.c`, built with
 `scripts/build_f6_npu_patch.sh`). Before any NPU `Engine` is created (compile, chat, or
-benchmark), `F6NpuPatch.ensureLoaded()` loads it on SM8635/API ≥ 31. The helper finds the loaded
+benchmark), `F6NpuPatch.ensureLoaded()` loads it on SM8635/API >= 31. The helper finds the loaded
 `libQnnHtpPrepare.so` and flips the SM8635 `SocInfo` FP16 capability byte at `+0x2d` from `0` to
 `1`. It is a no-op on other SoCs. The QNN library remains pinned to `2.53.0` and its exact hash is
 checked in the APK.
@@ -258,7 +258,7 @@ Bump/rename the persistent cache whenever plugin behavior changes.
 ## D8 Beta10 compile dialog
 
 **Problem.** NPU compilation lived inside the **Settings** dialog as a subsection. It was not a
-top-level action, and closing the dialog could interrupt or hide the multi-minute compile job.
+top-level action, and its status/progress was only visible while the Settings dialog stayed open.
 
 **Consequence.** Compilation was hard to discover and manage alongside downloaded/imported
 `.litertlm` models.
@@ -293,7 +293,8 @@ Maven compiler plugin:
 - `Qwen3.5-4B_int8.litertlm`: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` failed on
   `q::flat_from_vtcm` (`0x3ea`) and fell back to CPU (report
   `20261227-183641-npu-compile-aborted`).
-- The current docs also list `Qwen3.5-2B/4B` as still failing in QNN prepare on the Maven plugin;
+- The baseline `9635dd39` README listed `Qwen3.5-2B/4B` as still failing in QNN prepare on the
+  Maven plugin; `F6_NPU.md` records concrete beta.10 failures only for Qwen3-1.7B and Qwen3.5-4B.
   `HANDOFF.md` notes a Qwen3.5-2B graph with 25,703 ops in SG0 and many concat/FC ops, but a
   specific per-op error code for the 2B model is not recorded in `F6_NPU.md`.
 
