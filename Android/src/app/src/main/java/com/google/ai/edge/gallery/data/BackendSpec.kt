@@ -28,6 +28,8 @@ package com.google.ai.edge.gallery.data
  * @property audioAccelerator The accelerator the audio encoder runs on, or `null` to inherit the
  *   runtime's base delegate. Unlike [visionAccelerator], this is tri-state: the runtime only
  *   overrides the audio delegate when an accelerator is explicitly configured.
+ * @property npuAddedByF6Override Whether [Accelerator.NPU] was appended at runtime by the Poco F6
+ *   (SM8635) override rather than declared by the model or import configuration.
  */
 data class BackendSpec(
   val runtimeType: RuntimeType = RuntimeType.UNKNOWN,
@@ -36,6 +38,7 @@ data class BackendSpec(
   val accelerators: List<Accelerator> = emptyList(),
   val visionAccelerator: Accelerator = DEFAULT_VISION_ACCELERATOR,
   val audioAccelerator: Accelerator? = null,
+  val npuAddedByF6Override: Boolean = false,
 ) {
   /** Indicates whether the runtime type is AICore. */
   val isAiCore: Boolean

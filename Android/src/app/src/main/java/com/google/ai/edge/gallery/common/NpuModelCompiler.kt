@@ -80,6 +80,7 @@ object NpuModelCompiler {
     val fileSizeBytes: Long,
     val acceleratorLabel: String,
     val supportsNpu: Boolean,
+    val npuAddedByF6Override: Boolean = false,
   )
 
   sealed interface CompileState {

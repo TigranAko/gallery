@@ -28,6 +28,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.ai.edge.gallery.AppLifecycleProvider
 import com.google.ai.edge.gallery.BuildConfig
 import com.google.ai.edge.gallery.R
+import com.google.ai.edge.gallery.common.F6NpuPatch
 import com.google.ai.edge.gallery.common.ProjectConfig
 import com.google.ai.edge.gallery.common.SystemPromptHelper
 import com.google.ai.edge.gallery.common.getJsonResponse
@@ -70,6 +71,7 @@ import com.google.ai.edge.gallery.data.SOC
 import com.google.ai.edge.gallery.data.SystemPromptRepository
 import com.google.ai.edge.gallery.data.Task
 import com.google.ai.edge.gallery.data.ValueType
+import com.google.ai.edge.gallery.data.applyF6NpuAcceleratorOverride
 import com.google.ai.edge.gallery.data.createLlmChatConfigs
 import com.google.ai.edge.gallery.data.getTargetTaskIdsForImportedModel
 import com.google.ai.edge.gallery.data.markInitializationFailed
@@ -2454,7 +2456,7 @@ constructor(
   }
 
   private fun createModelFromImportedModelInfo(info: ImportedModel): Model {
-    val accelerators: MutableList<Accelerator> =
+    val declaredAccelerators: List<Accelerator> =
       info.llmConfig.compatibleAcceleratorsList
         .mapNotNull { acceleratorLabel ->
           when (acceleratorLabel.trim()) {
@@ -2466,7 +2468,15 @@ constructor(
           }
         }
         .ifEmpty { listOf(Accelerator.CPU) }
-        .toMutableList()
+    val f6NpuOverride =
+      applyF6NpuAcceleratorOverride(
+        accelerators = declaredAccelerators,
+        modelFileName = info.fileName,
+        runtimeType = RuntimeType.LITERT_LM,
+        isLlmModel = true,
+        isTargetDevice = F6NpuPatch.isTargetDevice,
+      )
+    val accelerators = f6NpuOverride.accelerators
     val llmMaxToken = info.llmConfig.defaultMaxTokens.takeIf { it > 0 } ?: DEFAULT_MAX_TOKEN
     val llmSupportImage = info.llmConfig.supportImage
     val llmSupportAudio = info.llmConfig.supportAudio
@@ -2520,7 +2530,12 @@ constructor(
         supportAudio = llmSupportAudio,
         capabilities = capabilityToTaskTypes.keys.toList(),
         capabilityToTaskTypes = capabilityToTaskTypes,
-        backendSpec = BackendSpec(runtimeType = RuntimeType.LITERT_LM, accelerators = accelerators),
+        backendSpec =
+          BackendSpec(
+            runtimeType = RuntimeType.LITERT_LM,
+            accelerators = accelerators,
+            npuAddedByF6Override = f6NpuOverride.addedNpu,
+          ),
       )
     model.preProcess()
 

@@ -105,8 +105,12 @@ jobs:
           echo "F6_LOCAL_MAVEN=/tmp/f6-maven" >> "$GITHUB_ENV"
       - name: Build
         run: ./gradlew assembleRelease --stacktrace
-      - name: Run F6 NPU allowlist unit test
-        run: ./gradlew :app:testReleaseUnitTest --tests '*F6NpuAllowlistTest*' --stacktrace
+      - name: Run F6 NPU unit tests
+        run: >-
+          ./gradlew :app:testReleaseUnitTest
+          --tests '*F6NpuAllowlistTest*'
+          --tests '*F6NpuAcceleratorOverrideTest*'
+          --stacktrace
       - name: Verify F6 NPU APK payload
         run: |
           set -euo pipefail

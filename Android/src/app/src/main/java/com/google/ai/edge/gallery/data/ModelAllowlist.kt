@@ -18,6 +18,7 @@ package com.google.ai.edge.gallery.data
 
 import android.os.Build
 import android.util.Log
+import com.google.ai.edge.gallery.common.F6NpuPatch
 import com.google.ai.edge.gallery.common.isPixel10
 import com.google.ai.edge.gallery.common.isPixelDevice
 import com.google.gson.annotations.SerializedName
@@ -211,6 +212,15 @@ data class AllowedModel(
 
     Accelerator.fromLabel(defaultConfig?.visionAccelerator)?.let { visionAccelerator = it }
     val audioAccelerator = Accelerator.fromLabel(defaultConfig?.audioAccelerator)
+    val f6NpuOverride =
+      applyF6NpuAcceleratorOverride(
+        accelerators = accelerators,
+        modelFileName = downloadedFileName,
+        runtimeType = resolvedRuntime,
+        isLlmModel = isLlmModel,
+        isTargetDevice = F6NpuPatch.isTargetDevice,
+      )
+    accelerators = f6NpuOverride.accelerators
 
     if (isLlmModel) {
       val defaultTopK: Int = defaultConfig?.topK ?: DEFAULT_TOPK
@@ -335,6 +345,7 @@ data class AllowedModel(
           accelerators = accelerators,
           visionAccelerator = visionAccelerator,
           audioAccelerator = audioAccelerator,
+          npuAddedByF6Override = f6NpuOverride.addedNpu,
         ),
       hierarchy = ModelHierarchy(parentModelName = parentModelName, variantLabel = variantLabel),
       llmProfile = llmProfile,

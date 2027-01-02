@@ -180,6 +180,12 @@ fun NpuCompileSection(modelManagerViewModel: ModelManagerViewModel) {
             verticalAlignment = Alignment.CenterVertically,
           ) {
             RadioButton(selected = candidate.path == selectedPath, onClick = null, enabled = enabled)
+            val npuStatus =
+              when {
+                !candidate.supportsNpu -> "NPU not declared"
+                candidate.npuAddedByF6Override -> "NPU allowed (F6 override)"
+                else -> "NPU allowed"
+              }
             Column(modifier = Modifier.padding(start = 8.dp).weight(1f)) {
               Text(
                 candidate.displayName,
@@ -187,9 +193,7 @@ fun NpuCompileSection(modelManagerViewModel: ModelManagerViewModel) {
               )
               Text(
                 "${bytesToMb(candidate.fileSizeBytes)} MB • maxTokens=${candidate.maxTokens} • " +
-                  "accelerators=${candidate.acceleratorLabel}" +
-                  if (candidate.supportsNpu) " • NPU allowed"
-                  else " • NPU not declared",
+                  "accelerators=${candidate.acceleratorLabel} • $npuStatus",
                 style = MaterialTheme.typography.bodySmall,
                 color =
                   if (candidate.supportsNpu) MaterialTheme.colorScheme.onSurfaceVariant
@@ -277,6 +281,7 @@ private fun buildCompileCandidates(
           fileSizeBytes = file.length(),
           acceleratorLabel = accelerators,
           supportsNpu = model.supportsNpu,
+          npuAddedByF6Override = model.backendSpec.npuAddedByF6Override,
         )
     }
   }
