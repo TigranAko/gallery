@@ -24,7 +24,9 @@ Related documents: [README](../README.md) |
 
 The handoff notes also list `Qwen3_1.7B.litertlm`, `Qwen3.5-2B_int8.litertlm`, and
 `Qwen3.5-4B_int8.litertlm` under `/storage/emulated/0/Documents/llms/` for manual compile tests.
-Those files are external test inputs, not repository assets or allowlisted NPU models.
+Those files are external experimental/secondary test inputs, not repository assets or
+allowlisted NPU models. The primary path for issue #857 is Gemma3-1B SRQ; Qwen3.5 SRQ on NPU is
+experimental, not verified on device, and has an unresolved CDSP SSR/err 1003.
 
 ## Runtime stack
 
@@ -78,7 +80,9 @@ without revalidating them. See [DECISIONS](DECISIONS.md) for why each patch exis
 ## Models and allowlist
 
 `model_allowlists/1_0_23.json` defines the `Gemma3-1B-IT NPU` model with
-`deviceRequirement = "qualcomm_hexagon_v73"` and per-SoC files:
+`deviceRequirement = "qualcomm_hexagon_v73"` and per-SoC files. The SM8635 Gemma3-1B SRQ entry
+is the primary path for upstream
+[issue #857](https://github.com/google-ai-edge/gallery/issues/857):
 
 | SoC | Model file | Size (bytes) | Source | Notes |
 | --- | --- | ---: | --- | --- |
@@ -147,8 +151,10 @@ size and SHA-256 above, uploads the final asset, and deletes the parts.
   ~9 GB RAM/IOVA and trigger the Android low-memory killer. Close other heavy apps and do not run
   concurrent QNN compiles. The local `scripts/guard_npu_run.py` helper exists for Termux-side
   heavy tests with thermal/memory limits; it is not part of the APK.
-- **4B models may not fit.** `F6_NPU.md` notes that a 4B model such as Qwen3.5-4B has no ready-made
-  SM8635 NPU artifact and may not fit a 12 GB phone as an on-device JIT compile.
+- **4B models may not fit; Qwen is experimental/secondary.** `F6_NPU.md` notes that a 4B model
+  such as Qwen3.5-4B has no ready-made SM8635 NPU artifact and may not fit a 12 GB phone as an
+  on-device JIT compile. Qwen3.5 SRQ on NPU is experimental, not required for issue #857, and
+  unverified on device (unresolved CDSP SSR/err 1003).
 - **No verified benchmark data.** No throughput/latency numbers have been measured and recorded in
   this repository.
 

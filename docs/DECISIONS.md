@@ -21,6 +21,7 @@ Related documents: [README](../README.md) | [DEVICE_NOTES](DEVICE_NOTES.md) |
 | NPU chat answers are incoherent; decode fills all KV positions | Patch the plugin to reject Gemma2-only `DynamicUpdateSlice` lowering and move cache to v2. | [D7](#d7-gemma3-kv-cache-corruption-and-dynamicupdateslice) |
 | Where is NPU compilation in the UI? | Since beta.10 it is the **Compile NPU model** dialog in the navigation drawer. | [D8](#d8-beta10-compile-dialog) |
 | Qwen models fail in QNN prepare on the Maven plugin | Known limitation of the current APK plugin; a source-built plugin workflow exists but is not integrated. | [D9](#d9-qwen-model-compile-failures) |
+| What is the main path for SM8635/Poco F6 NPU support (upstream issue #857)? | Gemma3-1B SRQ is the primary path; Qwen3.5 SRQ is experimental/secondary and unverified. | [D10](#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
 
 ## D1 SM8635 VTCM mismatch
 
@@ -297,9 +298,13 @@ Maven compiler plugin:
   Maven plugin; `F6_NPU.md` records concrete beta.10 failures only for Qwen3-1.7B and Qwen3.5-4B.
   `HANDOFF.md` notes a Qwen3.5-2B graph with 25,703 ops in SG0 and many concat/FC ops, but a
   specific per-op error code for the 2B model is not recorded in `F6_NPU.md`.
+- Qwen3.5 SRQ experiments on the NPU are experimental and secondary, are not verified on device,
+  and have an unresolved CDSP subsystem restart (SSR) / error 1003. They are not the primary path
+  for issue #857; see [D10](#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857).
 
-**Consequence.** Gemma3-1B SRQ is the only model with a documented NPU validation path; Qwen
-models are not usable on the NPU with the current APK plugin and should not be expected to work.
+**Consequence.** Gemma3-1B SRQ is the only model with a documented NPU validation path and is the
+primary path for issue #857; Qwen models are not usable on the NPU with the current APK plugin
+and should not be expected to work.
 
 **Cause (as recorded in the repo).** The Maven 2.5.0 plugin lacks or incorrectly lowers several
 op patterns needed by the Qwen graphs on V73 (recorded failures include `QNN_RmsNorm` and
@@ -329,6 +334,45 @@ documented there, but no successful on-device Qwen compile/chat result is record
 records Termux investigation notes and blockers (including VTCM/TCM limits and allocation issues)
 that still require verification. Qwen support is therefore **unverified and incomplete**.
 
-**Conclusion.** Keep the Maven plugin + DUS patch as the release path. Treat the source-built
-plugin and Qwen support as experimental research until integrated, tested on device, and verified
-by automated APK checks.
+**Conclusion.** Keep the Maven plugin + DUS patch as the release path and Gemma3-1B SRQ as the
+primary path for issue #857. Treat the source-built plugin and Qwen support (including Qwen3.5
+SRQ) as experimental, secondary research until integrated, tested on device, and verified by
+automated APK checks.
+
+## D10 Gemma3-1B SRQ is the primary path for issue #857
+
+**Problem.** Upstream
+[google-ai-edge/gallery issue #857](https://github.com/google-ai-edge/gallery/issues/857)
+requests NPU support for SM8635 / Poco F6. The repository also contains experimental
+investigation of Qwen `.litertlm` models, including Qwen3.5 SRQ experiments, which can make the
+acceptance path look broader or more ambiguous than it is.
+
+**Consequence.** Without an explicit priority, Qwen3.5 research can block or distract from the
+documented Gemma3-1B path, and readers may mistake experimental Qwen3.5 SRQ work for supported
+on-device functionality.
+
+**Cause.** Older handoff notes were framed around a Qwen3.5-4B investigation goal, while the
+shipped allowlist model and the validated D1-D8 stack target Gemma3-1B SRQ. Qwen3.5 SRQ NPU
+experiments also have an unresolved CDSP subsystem restart (SSR) / error 1003 and remain
+unverified on device.
+
+**Fix (documentation).** Make Gemma3-1B SRQ the primary path for issue #857 across README,
+`F6_NPU.md`, `HANDOFF.md`, `DEVICE_NOTES.md`, `TESTING.md`, `TROUBLESHOOTING.md`, and this
+decision log. Keep Qwen3.5 SRQ work explicitly experimental and secondary. This priority update
+does not change app code, the allowlist, or build workflows.
+
+**Verification.** Confirmed repository facts:
+- `model_allowlists/1_0_23.json` maps `sm8635` to
+  `Gemma3-1B-IT_q8_srq_sm8635.litertlm`; the model assembly workflow pins its size and SHA-256.
+- D1-D8 document the Gemma3-1B SM8635 path; beta.9 Termux validation produced 53 QNN contexts,
+  but on-device beta.9/beta.10 compile, chat, and benchmark verification remains pending.
+- Recorded beta.10 Qwen compile failures and the experimental source-built plugin remain
+  unverified on device; Qwen3.5 SRQ NPU experiments have the unresolved CDSP SSR/err 1003 and no
+  verified on-device result.
+- Old local screenshots are historical observations only and are not evidence for current
+  on-device or benchmark results.
+
+**Conclusion.** Treat Gemma3-1B SRQ as the primary candidate path for closing issue #857. Do not
+make beta.9/beta.10 verification or release decisions depend on Qwen3.5 SRQ. Keep Qwen support
+experimental and secondary until it is integrated, verified on device, and covered by automated
+APK checks.

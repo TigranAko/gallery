@@ -11,6 +11,13 @@ For the user overview see [README.md](README.md). Device/runtime facts are in
 [docs/DECISIONS.md](docs/DECISIONS.md), and verification/troubleshooting are in
 [docs/TESTING.md](docs/TESTING.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
+The primary path for closing upstream
+[google-ai-edge/gallery issue #857](https://github.com/google-ai-edge/gallery/issues/857)
+(NPU support for SM8635 / Poco F6) is the **Gemma3-1B SRQ** model
+`Gemma3-1B-IT_q8_srq_sm8635.litertlm`. Qwen3.5 SRQ support is experimental and secondary, is not
+required for issue #857, and is not verified on device; Qwen3.5 SRQ NPU experiments have an
+unresolved CDSP subsystem restart (SSR) / error 1003.
+
 ## What is changed
 
 - `model_allowlists/1_0_23.json`
@@ -137,8 +144,10 @@ is in [docs/DECISIONS.md](docs/DECISIONS.md).
   creates QNN contexts; the same log signals are now checked in-app.
 - Keep other heavy apps closed while compiling. A full 1B compile can consume ~9 GB RAM/IOVA,
   causing the Android low-memory killer to terminate background apps.
-- A 4B model (e.g. Qwen3.5-4B) still has no ready-made SM8635 NPU artifact and may not fit a
-  12 GB phone as an on-device JIT compile.
+- Qwen3.5 SRQ on NPU is experimental and secondary, not required for issue #857, and not verified
+  on device; its NPU experiments have an unresolved CDSP subsystem restart (SSR) / error 1003. A
+  4B model (e.g. Qwen3.5-4B) still has no ready-made SM8635 NPU artifact and may not fit a 12 GB
+  phone as an on-device JIT compile.
 
 ## Build
 
@@ -308,3 +317,10 @@ verification is still required.
     hits QNN VTCM limits (`q::Concat`/Softmax tiling requires 8 MB > 4 MB); see
     [HANDOFF.md](HANDOFF.md) and [docs/DECISIONS.md](docs/DECISIONS.md#d9-qwen-model-compile-failures)
     for the current investigation state.
+- **Primary path:** the path intended to address upstream
+  [issue #857](https://github.com/google-ai-edge/gallery/issues/857) is Gemma3-1B SRQ on
+  beta.9/beta.10. On-device compile, chat quality, and benchmark verification for that path are
+  still **pending**. Qwen3.5 SRQ work is experimental and secondary, is not required for issue
+  #857, and is unverified on device; its NPU experiments have an unresolved CDSP subsystem
+  restart (SSR) / error 1003. See
+  [D10](docs/DECISIONS.md#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857).

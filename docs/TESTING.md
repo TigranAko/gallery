@@ -3,6 +3,14 @@
 This page separates what can be checked automatically without a phone from what must be verified
 manually on the physical Poco F6. Nothing in the automated checks executes the Hexagon DSP.
 
+The primary path for upstream
+[google-ai-edge/gallery issue #857](https://github.com/google-ai-edge/gallery/issues/857)
+(NPU support for SM8635 / Poco F6) is the **Gemma3-1B SRQ** model
+(`Gemma3-1B-IT_q8_srq_sm8635.litertlm`). On-device beta.9/beta.10 verification of that path is
+still pending. Qwen3.5 SRQ on NPU is experimental and secondary, is not required for issue #857,
+and remains unverified on device; its NPU experiments have an unresolved CDSP subsystem restart
+(SSR) / error 1003.
+
 Related documents: [README](../README.md) | [DEVICE_NOTES](DEVICE_NOTES.md) |
 [DECISIONS](DECISIONS.md) | [TROUBLESHOOTING](TROUBLESHOOTING.md) | [F6_NPU.md](../F6_NPU.md)
 
@@ -122,7 +130,7 @@ behavior.
   Current output:
 
   ```text
-  Checked 9 Markdown files, 116 relative links, 58 anchors.
+  Checked 9 Markdown files, 121 relative links, 63 anchors.
   Unicode scan: 9 Markdown files + docs/scripts/check_links.py: OK (ASCII only; no control or bidi characters).
   OK: all relative links and anchors resolve.
   ```
@@ -138,12 +146,14 @@ behavior.
 | Deflated native libraries, arm64-v8a only, `libLiteRt.so` present | Firmware/SELinux compatibility (kernel audit `avc: denied` is not collected by app-only logcat) |
 | Manifest `extractNativeLibs="true"`, application ID, signing check | Actual model download and import in the app UI |
 | Model release assembly size/SHA-256 (manual workflow) | Benchmark throughput/latency (not measured) |
-| Source-built plugin compilation when manually dispatched | Qwen model NPU compile/chat (currently failing/unverified) |
+| Source-built plugin compilation when manually dispatched | Qwen model NPU compile/chat (experimental/secondary; beta.10 failures; Qwen3.5 SRQ unverified with unresolved CDSP SSR/err 1003) |
 
 ## On-device verification checklist
 
-Status reflects what is recorded in this repository as of the docs baseline. On-device
-verification for beta.9/beta.10 Gemma3-1B SRQ compile, chat, and benchmark is **still pending**.
+Status reflects what is recorded in this repository. The primary path for issue #857 is
+Gemma3-1B SRQ; on-device verification for beta.9/beta.10 Gemma3-1B SRQ compile, chat, and
+benchmark is **still pending**. Qwen3.5 SRQ is optional experimental/secondary research, is not
+required for issue #857, and is unverified on device (unresolved CDSP SSR/err 1003).
 
 | Step | Expected evidence | Recorded status in repo |
 | --- | --- | --- |
@@ -154,7 +164,7 @@ verification for beta.9/beta.10 Gemma3-1B SRQ compile, chat, and benchmark is **
 | 5. Model settings -> **NPU** accelerator -> chat short and long prompts | Sensible answers (e.g. `What is the capital of France?` -> Paris), `f6_patch=loaded+options_shim`, no `Failed to find Qualcomm options`, no KV corruption | Beta.8 on-device output was incoherent (DUS bug); beta.9 Termux answers correct; on-device beta.9/beta.10 pending. |
 | 6. Run benchmark on NPU | Benchmark completes without errors; record exact device/firmware/build and numbers | **Not measured**; no benchmark numbers are recorded in this repository. |
 | 7. Save diagnostics | `Downloads/gallery-f6-diagnostics-*.txt` has device info, library hashes, compile signals/journal, logcat | Mechanism implemented and documented; attach report when reporting results. |
-| 8. Optional: Qwen models | Expected current result: compile fails in QNN prepare on Maven plugin | Beta.10 failures recorded for Qwen3-1.7B and Qwen3.5-4B; baseline README lists Qwen3.5-2B as failing (no per-op report in `F6_NPU.md`); source-built plugin not integrated. |
+| 8. Optional experimental/secondary: Qwen models (not required for issue #857) | Expected current result: compile fails in QNN prepare on Maven plugin; Qwen3.5 SRQ NPU experiments are unverified with unresolved CDSP SSR/err 1003 | Beta.10 failures recorded for Qwen3-1.7B and Qwen3.5-4B; baseline README lists Qwen3.5-2B as failing (no per-op report in `F6_NPU.md`); source-built plugin not integrated. Keep Gemma3-1B SRQ as the primary path. |
 
 ### Manual test notes
 

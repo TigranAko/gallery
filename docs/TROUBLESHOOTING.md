@@ -41,7 +41,8 @@ the report includes its relevant sections.
 | Incoherent answers / KV corrupted / prefill `3110` | Gemma2-only DUS lowering or stale beta.8 cache | [KV corruption and DUS](#incoherent-output--kv-cache-corruption--qnn-error-3110-during-prefill) |
 | `Request feature vtcm size with value 8388608 unsupported` / `Failed to create QNN context: 5005` | Downloaded the SM8550 precompiled model | [VTCM 5005](#request-feature-vtcm-size-with-value-8388608-unsupported--qnn-context-5005) |
 | Compile seems to reuse an old broken graph | Stale compile cache | [Stale cache](#stale-compile-cache) |
-| Qwen model compile fails in QNN prepare | Known limitation of the Maven plugin | [Qwen models](#qwen-models-fail-to-compile) |
+| Qwen model compile fails in QNN prepare | Known limitation of the Maven plugin; experimental/secondary, not required for issue #857 | [Qwen models](#qwen-models-fail-to-compile) |
+| Qwen3.5 SRQ NPU experiment fails with CDSP SSR/err 1003 | Experimental/secondary path with unresolved blocker; not required for issue #857 | [Qwen models](#qwen-models-fail-to-compile) |
 | Compile process killed / no report / `npu-compile-aborted` | LMK, memory/thermal pressure, or native crash | [Compile aborted](#compile-aborted-or-process-killed) |
 | NPU runtime cannot load on some firmware | Possible firmware/SELinux restriction | [Firmware and SELinux](#firmware-and-selinux-limitations) |
 
@@ -194,12 +195,19 @@ older stored the broken DUS decode graph in `files/npu_compile_cache`.
 
 ## Qwen models fail to compile
 
+**Not the primary path.** The primary path for upstream issue #857 (SM8635 / Poco F6 NPU support)
+is **Gemma3-1B SRQ**. Qwen models are optional experimental/secondary research, are not required
+for issue #857, and Qwen3.5 SRQ on NPU is unverified on device. Qwen3.5 SRQ NPU experiments have
+an unresolved CDSP subsystem restart (SSR) / error 1003.
+
 **Symptom.** Compiling a Qwen `.litertlm` model on NPU fails or falls back to CPU/GPU. Recorded
 beta.10 examples on the Maven plugin:
 - `Qwen3_1.7B.litertlm`: `q::QNN_RmsNorm`, `QnnGraph_finalize status 0x3ea`,
   `0 compiler plugins were applied successfully` (report `20261227-183144-npu-compile-failed`).
 - `Qwen3.5-4B_int8.litertlm`: `qnn_partition_0` finalized `0x0`, `qnn_partition_1` failed on
   `q::flat_from_vtcm` (`0x3ea`) (report `20261227-183641-npu-compile-aborted`).
+- Qwen3.5 SRQ NPU experiments also have an unresolved CDSP SSR/err 1003 and no verified
+  on-device result.
 - The baseline README at `9635dd39` listed Qwen3.5-2B/4B as failing in QNN prepare on the Maven
   plugin; `F6_NPU.md` has concrete beta.10 reports only for Qwen3-1.7B and Qwen3.5-4B, and no
   per-op error for the 2B model.
@@ -216,6 +224,8 @@ plugin workflow and patches are experimental and not integrated into the APK. Se
 **What to do.**
 - Do not expect Qwen models to run on the NPU with the current APK. Collect and attach the
   diagnostic report; use the CPU/GPU path for those models instead.
+- Prioritize the Gemma3-1B SRQ primary path for issue #857. Treat Qwen3.5 SRQ work as optional
+  experimental/secondary research and do not block release verification on it.
 - The experimental `build_qnn_plugin.yaml` artifact is for investigation only and requires the
   paired source-built `libLiteRt.so`; there is no verified on-device Qwen NPU result yet.
 
