@@ -43,8 +43,8 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   incoherent output because of corrupted Gemma3 KV cache updates.
 - Beta.9's `DynamicUpdateSlice` (DUS) reject patch was validated in Termux: 53 QNN contexts,
   correct plain/one-word/number-list answers, and KV updates limited to the requested position.
-- On-device beta.9/beta.10 evidence for Gemma3-1B SRQ is recorded in local `Downloads` reports and
-  screenshots (kept outside git): beta.9 report
+- On-device beta.9/beta.10 evidence for Gemma3-1B SRQ is recorded in local
+  `Downloads/Gallery-F6-NPU/logs` reports and screenshots (kept outside git): beta.9 report
   `gallery-f6-diagnostics-20261226-083923-npu-compile.txt` shows a successful JIT compile in
   120,607 ms with 1 plugin applied, 53 QNN contexts, 52 serialized context binaries, and a
   2,010,186,176-byte cache; beta.10 report
@@ -65,7 +65,8 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   experimental source-built QNN compiler plugin tooling and workflows that are **not** integrated
   into the APK build.
 - On-device beta.10 Gemma-4-E2B-it NPU compile/cache observations (2027-01-02) are recorded in
-  local `Downloads` reports outside git: first JIT compile in 100,995 ms (~101 s; 1 compiler
+  local `Downloads/Gallery-F6-NPU/logs` reports outside git: first JIT compile in 100,995 ms
+  (~101 s; 1 compiler
   plugin, 4 QNN contexts, 4 context binaries; 4 new cache files, 1,325 MB; 5 cache files total,
   3,398,738,448 bytes / 3,242 MB) and a cache hit in 59,747 ms (~60 s; `new_cache_files=0`, 5
   cache files). These are observed compile/cache timings, not token throughput or generation
@@ -75,6 +76,17 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   fork's `f6-npu` branch, and the Hugging Face file is public. The NPU cache is per-device and
   not shipped in the APK. On-device inference for Gemma-4-E2B-it is not yet verified. See
   [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models).
+- Post-beta.10 `f6-npu` commits add the SM8635 runtime override, fix the
+  `Key Visual token budget is missing in the map` settings crash
+  ([D13](docs/DECISIONS.md#d13-config-dialog-missing-key-crash-for-dynamically-added-configs)),
+  and move app diagnostic reports to `Downloads/Gallery-F6-NPU/logs/`
+  ([D12](docs/DECISIONS.md#d12-diagnostics-and-release-downloads-layout)); local release/CI APKs
+  are kept under `Downloads/Gallery-F6-NPU/releases/`. GitHub Actions run `53308099188` (commit
+  `d0ec0687`) passed build, F6 unit tests, APK payload verification, and stable signing checks.
+  The CI APK is 176,471,233 bytes (SHA-256
+  `e0e81badca3333451b51d70cd95e985ab043c035179f6329216360ce3cf97d68`), saved as
+  `Downloads/Gallery-F6-NPU/releases/gallery-f6-npu-d0ec0687.apk`. On-device re-test of the
+  rebuilt APK is pending.
 
 **Still pending or unverified**
 
@@ -89,6 +101,10 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   default or `visionAccelerator`, models already declaring NPU keep their order, compile dialog
   label `NPU allowed (F6 override)`, other SoCs unchanged) is recorded in
   [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models).
+- The settings crash fix ([D13](docs/DECISIONS.md#d13-config-dialog-missing-key-crash-for-dynamically-added-configs))
+  and saving new diagnostics under `Downloads/Gallery-F6-NPU/logs/`
+  ([D12](docs/DECISIONS.md#d12-diagnostics-and-release-downloads-layout)) passed CI unit/build
+  checks but still require on-device verification with the rebuilt APK.
 - On-device evidence covers one device/firmware (Poco F6, SM8635, reported Android 16 / 12 GB RAM)
   and short prompts. Other devices, firmware, longer prompts, and sustained generation are not
   verified. Gemma3-1B SRQ remains the primary path for issue #857.
@@ -220,7 +236,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what CI verifies without a device.
    (~977 MiB). The allowlist points SM8635 at the GitHub Release asset; no Hugging Face token is
    needed. Do not use the SM8550 precompiled `.litertlm` on SM8635.
 3. Open **Compile NPU model** from the navigation drawer, select `Gemma3-1B-IT NPU`, and start
-   compilation. The report in `Downloads/gallery-f6-diagnostics-*-npu-compile*.txt` should show
+   compilation. The report in `Downloads/Gallery-F6-NPU/logs/gallery-f6-diagnostics-*-npu-compile*.txt` should show
    `compiler_plugins_applied=1`, 53 QNN contexts, 52 serialized context binaries (observed in the
    beta.9 report), and about 2 GB of cache files in `files/npu_compile_cache_v2`; `No compiler
    library dir set` or plugin failures are treated as failures. On subsequent starts the report
@@ -235,7 +251,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what CI verifies without a device.
    `Failed to find Qualcomm options in LiteRtOptions`, and correct answers (not beta.8
    gibberish). On-device beta.9/beta.10 screenshots show correct short Russian answers on NPU;
    long prompts are not yet recorded. If initialization fails, use **Settings -> Save diagnostic
-   logs** and inspect `Downloads/gallery-f6-diagnostics-*.txt`.
+   logs** and inspect `Downloads/Gallery-F6-NPU/logs/gallery-f6-diagnostics-*.txt`.
 5. Run the benchmark on NPU to obtain controlled numbers; **no controlled benchmark has been
    recorded yet**. Only observed UI latencies are documented in
    [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
@@ -283,7 +299,11 @@ Full manual verification criteria are in
   compiles. A 1B compile can use several GB of RAM/IOVA and take minutes; the app runs it in a
   foreground service and writes a crash-safe journal. If a compile process dies, the next launch
   automatically saves a `npu-compile-aborted` report with the journal and native crash marker to
-  `Downloads`. A 4B model may not fit a 12 GB phone.
+  `Downloads/Gallery-F6-NPU/logs`. A 4B model may not fit a 12 GB phone.
+- **Local Downloads layout (outside git).** On-device diagnostic reports are saved by the app
+  under `Downloads/Gallery-F6-NPU/logs/` (physical path
+  `/storage/emulated/0/Download/Gallery-F6-NPU/logs/`). Downloaded APKs, CI artifacts, and
+  release builds are kept in `Downloads/Gallery-F6-NPU/releases/`.
 - **Observed latency only, no controlled benchmark.** See
   [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for the recorded short-prompt UI timings and compile
   reports. There is no controlled benchmark, token/s, thermal, or long-prompt dataset.

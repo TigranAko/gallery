@@ -24,6 +24,8 @@ Related documents: [README](../README.md) | [BENCHMARKS](BENCHMARKS.md) |
 | Qwen models fail in QNN prepare on the Maven plugin | Known limitation of the current APK plugin; a source-built plugin workflow exists but is not integrated. | [D9](#d9-qwen-model-compile-failures) |
 | What is the main path for SM8635/Poco F6 NPU support (upstream issue #857)? | Gemma3-1B SRQ is the primary path; beta.9/beta.10 compile and chat observed on one Poco F6; no controlled benchmark yet; Qwen3.5 SRQ is experimental/secondary and unverified. | [D10](#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
 | A LiteRT-LM `.litertlm` model declares only GPU/CPU (`supports_npu=false`), how can it offer NPU? | On SM8635 only, add NPU as an extra opt-in accelerator appended to the declared list; keep NPU non-default and preserve order/visionAccelerator. | [D11](#d11-sm8635-runtime-npu-override-for-litert-lm-models) |
+| Diagnostic reports and release APKs clutter the Downloads root | Save reports under `Downloads/Gallery-F6-NPU/logs/` and keep APKs/artifacts under `Downloads/Gallery-F6-NPU/releases/`. | [D12](#d12-diagnostics-and-release-downloads-layout) |
+| Opening OK in Gemma-4 settings crashes with `Key Visual token budget is missing in the map` | Populate config dialog values for configs added asynchronously; never use `getValue` for a key that can be absent. | [D13](#d13-config-dialog-missing-key-crash-for-dynamically-added-configs) |
 
 ## D1 SM8635 VTCM mismatch
 
@@ -438,16 +440,16 @@ Gemma-4-E2B-it (Poco F6, SM8635, `f6_patch=loaded+options_shim`, LiteRT-LM 0.21.
 `Android/data/.../Gemma_4_E2B_it/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm`,
 `target_size_bytes=2588147712`):
 - First JIT compile report
-  `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
+  `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
   `elapsed_ms=100995` (~101 s), `elapsed_engine_ms=100163`, `success=true`, 1 compiler plugin,
   4 QNN contexts, 4 context binaries; cache 5 files total, 3,242 MB total (4 new files, 1,325 MB),
   `cache_bytes=3398738448`, `cache_files_total=5`, `new_cache_files=4`.
 - Cache hit report
-  `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
+  `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
   `elapsed_ms=59747` (~60 s), `elapsed_engine_ms=58901`, `success=true`, `new_cache_files=0`,
   `cache_files_total=5`; message: LiteRT loaded the compiled model without recompiling.
 - The aborted report
-  `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
+  `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
   is not a successful measurement and is not counted.
 - The reports show the model declares `accelerators=GPU/CPU supports_npu=false`, so AI Chat
   settings offered only GPU/CPU while **Compile NPU model** still compiled it.
@@ -461,3 +463,66 @@ their existing order, and show `NPU allowed (F6 override)` in the compile dialog
 eligible by the override. Treat Gemma-4-E2B-it and other override-only models as experimental
 compile/cache results until on-device inference is verified; keep the validated Gemma3-1B SRQ path
 as the primary NPU path.
+
+## D12 Diagnostics and release downloads layout
+
+**Problem.** Diagnostic reports, CI artifacts, and downloaded APKs accumulated directly in the
+public `Downloads` root alongside unrelated user files, making reports and release builds harder
+to find and archive.
+
+**Consequence.** Evidence and APKs were mixed with user downloads and paths differed between the
+app output and local organization.
+
+**Cause.** `NpuDiagnostics` wrote reports with MediaStore `RELATIVE_PATH` set to
+`Environment.DIRECTORY_DOWNLOADS`, and release/CI APKs were copied into the `Downloads` root.
+
+**Fix.** Write app diagnostic reports to the `Gallery-F6-NPU/logs` subdirectory under public
+`Downloads` (physical path `/storage/emulated/0/Download/Gallery-F6-NPU/logs/`). `NpuDiagnostics`
+returns the saved path relative to Downloads and the Settings/chat/compile UI messages show the
+full relative path. Existing diagnostic logs and release/CI APKs on the test phone were moved out
+of git into `Downloads/Gallery-F6-NPU/logs/` and `Downloads/Gallery-F6-NPU/releases/`
+respectively. Keep future release downloads and CI artifacts in the `releases/` subdirectory.
+
+**Verification.** Source inspection confirms the MediaStore relative path and updated UI strings;
+`git diff --check` is clean; GitHub Actions run `53308099188` (commit `d0ec0687`) passed the build,
+F6 unit tests, APK payload verification, and stable signing checks. Saving a new report into the
+subdirectory on device has not yet been verified on a physical phone; the existing logs were
+moved there manually on the test device.
+
+**Conclusion.** Use the dedicated `Downloads/Gallery-F6-NPU/logs` and
+`Downloads/Gallery-F6-NPU/releases` directories for local evidence and APKs; do not commit them.
+
+## D13 Config dialog missing-key crash for dynamically added configs
+
+**Problem.** On the Poco F6 with Gemma-4-E2B-it, pressing OK in the model settings dialog crashed
+the app with `java.util.NoSuchElementException: Key Visual token budget is missing in the map.`
+at `TaskConfigDialog`'s `onOk` handler. The crash repeated in the 2027-01-02 diagnostics report
+(`gallery-f6-diagnostics-20270102-170003-npu-compile.txt`, four occurrences), preventing the user
+from choosing the NPU accelerator in chat.
+
+**Consequence.** Gemma-4-E2B-it settings could not be applied even though NPU compilation had
+succeeded, so the runtime NPU override could not be tested in AI Chat.
+
+**Cause.** `TaskConfigDialog` adds `ConfigKeys.VISUAL_TOKEN_BUDGET` to the model configs and
+values asynchronously in a `LaunchedEffect` (`configureVisualTokenBudgetForModel`). `ConfigDialog`
+initialized its internal `values` map from `initialValues` only once, so a config added after
+initial composition was absent from the map passed to `onOk`, and `TaskConfigDialog` used
+`getValue(key)`.
+
+**Fix.** Add the pure helper `populateMissingConfigValues` in `data/Config.kt` to fill missing
+keys from `initialValues` or the config default without overwriting existing user edits.
+`ConfigDialog` invokes it from `LaunchedEffect(configs, initialValues)` and synchronously before
+`onOk`; `TaskConfigDialog` uses default fallbacks instead of `getValue` for old/new values. This
+is generic for dynamically added configs, not Gemma-specific. Add `F6NpuConfigDialogValuesTest`
+to CI (population from initial values, default fallback, preservation of edits, configs added
+after initial composition).
+
+**Verification.** JVM unit tests for the pure helper (`F6NpuConfigDialogValuesTest`) run in the
+release unit-test CI step; GitHub Actions run `53308099188` (commit `d0ec0687`) passed the build,
+all F6 unit tests, APK payload verification, and stable signing checks. On-device re-test of
+Gemma-4-E2B-it settings and NPU chat after installing the rebuilt APK is still pending at the
+time of writing.
+
+**Conclusion.** Populate missing dialog config keys rather than assuming every config was present
+at initial composition. Re-test Gemma-4-E2B-it NPU chat on device before marking inference
+verified.

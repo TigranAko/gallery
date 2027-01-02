@@ -204,14 +204,14 @@ compilation on the same Poco F6 with `soc=SM8635`, `f6_patch=loaded+options_shim
 `target_size_bytes=2588147712`, and model path under
 `Android/data/.../Gemma_4_E2B_it/6e5c4f1e395deb959c494953478fa5cec4b8008f/gemma-4-E2B-it.litertlm`:
 
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
   first JIT compile succeeded in `elapsed_ms=100995` (~101 s, `elapsed_engine_ms=100163`) with
   1 compiler plugin, 4 QNN contexts, 4 context binaries, and cache 5 files / 3,242 MB total
   (4 new files, 1,325 MB; `cache_bytes=3398738448`, `cache_files_total=5`, `new_cache_files=4`).
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
   cache hit in `elapsed_ms=59747` (~60 s, `elapsed_engine_ms=58901`) with `new_cache_files=0` and
   `cache_files_total=5`; LiteRT loaded the compiled model without recompiling.
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
   is an aborted report and is not a successful measurement.
 
 The model declares `accelerators=GPU/CPU supports_npu=false`, and AI Chat settings offer only
@@ -224,7 +224,7 @@ the fork decision for the SM8635-only opt-in override is
 ## Diagnostics to inspect
 
 - **Settings -> Save diagnostic logs** writes
-  `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore (no `adb` needed).
+  `Downloads/Gallery-F6-NPU/logs/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore (no `adb` needed).
 - Reports start with the literal header `Gallery F6 NPU diagnostics` and contain the sections
   `== Device ==`, `== Native libraries ==`, `== Key library hashes ==`,
   `== NPU compile journal ==`, `== Native crash markers ==`, and `== Logcat (this app only) ==`.

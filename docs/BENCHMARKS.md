@@ -15,19 +15,19 @@ Related documents: [README](../README.md) | [F6_NPU.md](../F6_NPU.md) |
 
 The diagnostic reports and screenshots are local evidence kept outside the repository:
 
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20261226-083923-npu-compile.txt`
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20261226-083923-npu-compile.txt`
   (beta.9, Gemma3-1B SRQ, NPU JIT compile).
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20261227-182811-npu-compile.txt`
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20261227-182811-npu-compile.txt`
   (beta.10, Gemma3-1B SRQ, NPU cache hit).
 - `/data/data/com.termux/files/home/npu-diag/app-screenshots/screenshot_1.jpg`
   (2026-12-27 18:30:51, beta.10 chat session).
 - `/data/data/com.termux/files/home/npu-diag/app-screenshots/screenshot_2.jpg`
   (2026-12-26 08:42:29, beta.9 chat session).
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`
   (beta.10, Gemma-4-E2B-it, NPU JIT compile).
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`
   (beta.10, Gemma-4-E2B-it, NPU cache hit).
-- `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
+- `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
   (aborted compile report from the same date; not a successful measurement).
 
 Both compile reports show `soc=SM8635`, `runtime=LiteRT-LM 0.21.0, LiteRT NPU 2.5.0, QNN 2.53.0`,
@@ -102,7 +102,8 @@ benchmark.
   growth, prefill-heavy inputs, sustained generation, memory usage, and thermal throttling were
   not measured.
 - **Local screenshots are not in git.** The screenshots and reports live outside the repository
-  under `Downloads` and `npu-diag/`. Keep them as local evidence and do not add them to git.
+  under `Downloads/Gallery-F6-NPU/` and `npu-diag/`. Keep them as local evidence and do not add
+  them to git.
 - **Historical screenshots excluded.** Older Qwen3_1.7B screenshots from December 23/24 remain
   historical observations from unspecified builds and are not evidence for beta.9/beta.10 or for
   the Gemma3-1B path.

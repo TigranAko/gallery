@@ -6,7 +6,7 @@ This is the technical handoff for continuing the experimental `f6-npu` work in
 
 - [docs/DEVICE_NOTES.md](docs/DEVICE_NOTES.md) - hardware, runtime versions, pinned hashes,
   model/allowlist facts.
-- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D11).
+- [docs/DECISIONS.md](docs/DECISIONS.md) - engineering decision log (D1-D13).
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) - symptom-to-fix reference.
 - [docs/TESTING.md](docs/TESTING.md) - what CI checks and what still needs a device.
 
@@ -73,7 +73,8 @@ still require on-device or Termux validation.
   devices/firmware remain pending. Qwen3.5 SRQ is experimental/secondary, not required for issue
   #857, and unverified on device (unresolved CDSP SSR/err 1003).
 - Gemma-4-E2B-it NPU compile/cache observations (beta.10, 2027-01-02) are recorded in local
-  `Downloads` reports: first JIT compile in 100,995 ms (~101 s; 1 compiler plugin, 4 QNN contexts,
+  `Downloads/Gallery-F6-NPU/logs` reports: first JIT compile in 100,995 ms (~101 s; 1 compiler
+  plugin, 4 QNN contexts,
   4 context binaries, 4 new cache files / 1,325 MB in a 5-file 3,398,738,448-byte / 3,242 MB
   cache) and a cache hit in 59,747 ms (~60 s; `new_cache_files=0`). These are observed
   compile/cache timings, not token throughput or generation benchmarks; on-device inference for
@@ -128,6 +129,21 @@ Verified in repository docs/CI/on-device diagnostics (details and links in
   `20270102-162255-npu-compile-aborted` is an aborted report and not a successful measurement.
   Inference for Gemma-4-E2B-it is not yet verified; the cache is per-device and not shipped in the
   APK.
+- D12: `NpuDiagnostics` saves reports under `Downloads/Gallery-F6-NPU/logs/`; release/CI APKs are
+  kept under `Downloads/Gallery-F6-NPU/releases/`. Existing local logs and APKs were moved into
+  those subdirectories on the test phone. On-device saving to the new subdirectory is not yet
+  re-verified after installing the rebuilt APK.
+- D13: fixed the `Key Visual token budget is missing in the map` crash when applying Gemma-4
+  settings. `populateMissingConfigValues` fills keys for configs added asynchronously, with
+  `TaskConfigDialog` default fallbacks. `F6NpuConfigDialogValuesTest` covers the helper.
+- Post-beta.10 commits on `f6-npu`: `833ce446` (runtime NPU override), `8283f3e8` (docs),
+  `d74d8903` (config dialog missing-key fix), `d0ec0687` (diagnostics subdirectory). GitHub Actions
+  run `53308099188` for `d0ec0687` passed build, all three F6 unit-test classes, APK payload
+  verification, and stable signing checks. CI APK: 176,471,233 bytes, SHA-256
+  `e0e81badca3333451b51d70cd95e985ab043c035179f6329216360ce3cf97d68`, saved at
+  `/storage/emulated/0/Download/Gallery-F6-NPU/releases/gallery-f6-npu-d0ec0687.apk`.
+  On-device re-test of the rebuilt APK (Gemma-4 settings and NPU chat, new diagnostic report path)
+  is pending.
 
 ## Local screenshots (outside git)
 
@@ -258,7 +274,8 @@ logs/runtimes; re-verify older notes before relying on them:
 - Probe runner: `probe_run.py probe_ops/<x>.tflite <rt> <cache> --lib <rt>/libLiteRt.so
   --dims ... --odims ...`; CPU reference uses the default `py018/litert_lm/liblitert-lm.so`
   runtime.
-- `npu-diag/logs/` contains prior Qwen17/Qwen3.5-4B/2B logs, `Downloads` reports, pydump dumps,
+- `npu-diag/logs/` contains prior Qwen17/Qwen3.5-4B/2B logs, `Downloads/Gallery-F6-NPU/logs`
+  reports, pydump dumps,
   allocation traces (`libmalloc_trace*.so`), and launch scripts. `npu-diag` is not in git.
 - `/tmp` is unavailable; `/data/data/com.termux/files/usr/tmp/opencode` may be cleaned.
   Persist durable files under `npu-diag/`.
@@ -268,7 +285,8 @@ logs/runtimes; re-verify older notes before relying on them:
 1. Read the current docs and check `git log --oneline -15` plus the two workflows
    (`build_android.yaml`, `build_qnn_plugin.yaml`) before changing anything.
 2. Primary path for issue #857: Gemma3-1B SRQ on-device compile and short-prompt chat for
-   beta.9/beta.10 are recorded in `Downloads` reports and local screenshots (see
+   beta.9/beta.10 are recorded in `Downloads/Gallery-F6-NPU/logs` reports and local screenshots
+   (see
    [BENCHMARKS](docs/BENCHMARKS.md)). Remaining: run a controlled benchmark on the physical Poco
    F6 (CPU and NPU, repeated trials, token counts, long prompts, thermal/memory) and validate
    other firmware/devices if claiming broader support. Do not add benchmark numbers without a

@@ -11,10 +11,10 @@ Related documents: [README](../README.md) | [DECISIONS](DECISIONS.md) |
 ## Collect diagnostics first
 
 You do not need `adb` or `READ_LOGS`. The fork captures its own logcat and writes reports to
-public `Downloads`:
+public `Downloads/Gallery-F6-NPU/logs/`:
 
 1. Open **Settings -> Save diagnostic logs**.
-2. Look for `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt`.
+2. Look for `Downloads/Gallery-F6-NPU/logs/gallery-f6-diagnostics-<timestamp>-<reason>.txt`.
 3. Compile runs also write reports automatically:
    - `npu-compile` on success,
    - `npu-compile-failed` on failure,

@@ -176,7 +176,7 @@ required for issue #857, and is unverified on device (unresolved CDSP SSR/err 10
 | 4. Navigation drawer -> **Compile NPU model** -> select `Gemma3-1B-IT NPU` | Report `gallery-f6-diagnostics-*-npu-compile*.txt` shows `compiler_plugins_applied=1`, `qnn_contexts_created=53`, `serialized_context_bins=52`, ~2 GB in `files/npu_compile_cache_v2`, no `No compiler library dir set` | Beta.9 on-device report `20261226-083923-npu-compile`: 120,607 ms, 1 plugin, 53 QNN contexts, 52 context binaries, cache 2,010,186,176 bytes. Beta.10 report `20261227-182811-npu-compile`: cache hit, 6,422 ms total (`elapsed_engine_ms=4795`), 53 contexts. |
 | 5. Model settings -> **NPU** accelerator -> chat short and long prompts | Sensible answers (e.g. `What is the capital of France?` -> Paris), `f6_patch=loaded+options_shim`, no `Failed to find Qualcomm options`, no KV corruption | Beta.9/beta.10 on-device screenshots (outside git) show correct short Russian answers on NPU at observed UI timings 3.3 s/2.6 s (beta.9) and 4.7 s (beta.10) vs 1.4/1.5 min on CPU. Longer prompts are not yet recorded. |
 | 6. Run benchmark on NPU | Benchmark completes without errors; record exact device/firmware/build and numbers | **No controlled benchmark measured**; observed UI latencies and compile reports are in [BENCHMARKS](BENCHMARKS.md). |
-| 7. Save diagnostics | `Downloads/gallery-f6-diagnostics-*.txt` has device info, library hashes, compile signals/journal, logcat | Mechanism implemented and documented; attach report when reporting results. Compile reports recorded for beta.9 and beta.10. |
+| 7. Save diagnostics | `Downloads/Gallery-F6-NPU/logs/gallery-f6-diagnostics-*.txt` has device info, library hashes, compile signals/journal, logcat | Mechanism implemented and documented; attach report when reporting results. Compile reports recorded for beta.9 and beta.10. |
 | 8. Optional experimental/secondary: Qwen models (not required for issue #857) | Expected current result: compile fails in QNN prepare on Maven plugin; Qwen3.5 SRQ NPU experiments are unverified with unresolved CDSP SSR/err 1003 | Beta.10 failures recorded for Qwen3-1.7B and Qwen3.5-4B; baseline README lists Qwen3.5-2B as failing (no per-op report in `F6_NPU.md`); source-built plugin not integrated. Keep Gemma3-1B SRQ as the primary path. |
 | 9. Experimental: Gemma-4-E2B-it NPU compile/cache and SM8635-only override (D11) | **Compile NPU model** compiles Gemma-4-E2B-it; reports show first JIT compile and cache hit; AI Chat NPU inference, if offered by the override, is not yet verified | Beta.10 reports `20270102-162135-npu-compile` (JIT, 100,995 ms, 1 plugin, 4 QNN contexts, 4 context binaries, 5 cache files / 3,398,738,448 bytes with 4 new files / 1,325 MB) and `20270102-162455-npu-compile` (cache hit, 59,747 ms, `new_cache_files=0`, 5 files). `20270102-162255-npu-compile-aborted` is an aborted report, not a successful measurement. Model declares `accelerators=GPU/CPU`, `supports_npu=false`; AI Chat settings offer GPU/CPU only. Override decision: SM8635 only, opt-in non-default NPU appended after existing accelerators, compile dialog label `NPU allowed (F6 override)`. NPU cache is per-device and not shipped. |
 
@@ -184,8 +184,8 @@ required for issue #857, and is unverified on device (unresolved CDSP SSR/err 10
 
 - Close other heavy apps and avoid running concurrent QNN compiles; low-memory conditions can
   trigger `npu-compile-aborted`.
-- Test both short and longer prompts to exercise prefill and decode, and check `Downloads` for
-  reports after failures.
+- Test both short and longer prompts to exercise prefill and decode, and check
+  `Downloads/Gallery-F6-NPU/logs` for reports after failures.
 - On failure, follow [TROUBLESHOOTING](TROUBLESHOOTING.md) and attach the diagnostic report.
 
 ## Benchmarks

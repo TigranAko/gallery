@@ -76,7 +76,9 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
 - In-app diagnostics (`common/NpuDiagnostics.kt`):
   - Continuously captures this app's own logcat without `adb` or `READ_LOGS`.
   - **Settings -> Save diagnostic logs** writes device info, native library hashes and the app
-    logcat to public `Downloads/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via MediaStore.
+    logcat to public
+    `Downloads/Gallery-F6-NPU/logs/gallery-f6-diagnostics-<timestamp>-<reason>.txt` via
+    MediaStore.
   - Chat initialization errors automatically save a report as well.
 - **Compile NPU model** (navigation drawer, next to Settings and Models):
   - Lists downloaded and imported `.litertlm` models available on the device.
@@ -88,7 +90,8 @@ unresolved CDSP subsystem restart (SSR) / error 1003.
   - NPU chat (`LlmChatModelHelper`) uses the **same** persistent cache directory, so the first chat
     start after compilation loads the cache instead of compiling again.
   - Shows elapsed time, live logcat progress and cache size; monitors free RAM/storage before
-    starting; writes a full compile report to `Downloads` (reason `npu-compile` or
+    starting; writes a full compile report to `Downloads/Gallery-F6-NPU/logs` (reason
+    `npu-compile` or
     `npu-compile-failed`). The report includes the `libf6npu_patch.so` load status and parsed
     NPU log signals: `compiler_plugins_applied`, QNN contexts, serialized context binaries,
     cache hit, `no_compiler_library_dir_set`, failed ops (`could not create op`, `No constructible
@@ -248,7 +251,7 @@ verification is still required.
     signing checks passed.
   - APK: 176,430,493 bytes, SHA-256
     `9469e791b2f9349807b0d9c7f79298dec9f7c122edcf0f97c74f4c2119301469`, copied to
-    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.6.apk`.
+    `/storage/emulated/0/Download/Gallery-F6-NPU/releases/Gallery-F6-NPU-1.0.23-arm64-beta.6.apk`.
   - On-device beta.6 diagnostics confirmed the patched JNI loads the compiler plugin and QNN
     compiles all 27 subgraphs (1 prefill + 26 decode partitions) and serializes context binaries,
     but the app process died near the end of serialization before writing the cache file. The
@@ -259,7 +262,7 @@ verification is still required.
   - GitHub Actions run `51595937209` succeeded: `F6NpuAllowlistTest`,
     `scripts/verify_f6_apk.py` and stable signing checks passed. APK: 176,448,657 bytes,
     SHA-256 `59bc0e6ddb90f34e9444766cac5ba162c1c3c9dbf6c0928e6b78cb0af1970887`, copied to
-    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.7.apk`.
+    `/storage/emulated/0/Download/Gallery-F6-NPU/releases/Gallery-F6-NPU-1.0.23-arm64-beta.7.apk`.
   - Runs NPU compilation under a `dataSync` foreground service (`NpuCompileService`) with a
     partial wake lock, so the process stays unfrozen and has foreground priority while the
     multi-minute native compile and cache write run (the screen may be turned off).
@@ -271,7 +274,8 @@ verification is still required.
     SIGILL/SIGFPE` that append `native-crash.txt` with signal, fault address and PC/LR/SP before
     exiting.
   - On the next launch, `NpuDiagnostics` archives the previous session's logcat/journal/crash
-    marker and automatically saves a `npu-compile-aborted` report to `Downloads` if the journal
+    marker and automatically saves a `npu-compile-aborted` report to
+    `Downloads/Gallery-F6-NPU/logs` if the journal
     has no `event=finished` line, so a process death is captured without adb or manual action.
   - On-device beta.7 verification (report
     `gallery-f6-diagnostics-20261224-165748-npu-compile.txt`): NPU JIT compile succeeded with
@@ -291,7 +295,7 @@ verification is still required.
     stable signing checks passed.
   - APK: 176,450,041 bytes, SHA-256
     `6527c58a03e3da04edfcbd224393326abd108c095dc286aaf4167293317cb021`, copied to
-    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.8.apk`.
+    `/storage/emulated/0/Download/Gallery-F6-NPU/releases/Gallery-F6-NPU-1.0.23-arm64-beta.8.apk`.
   - Published as pre-release `v1.0.23-f6-npu-beta.8` with the APK asset.
   - On-device beta.8 verification
     (`gallery-f6-diagnostics-20261225-*-npu-compile.txt`): options shim active
@@ -319,7 +323,7 @@ verification is still required.
     plugin SHA-256) and stable signing checks passed.
   - APK: 176,454,529 bytes, SHA-256
     `e926e1fdd4c8b2063cd03e7f56841f2539c1c240eab8d29277b038adf387457b`, copied to
-    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.9.apk`.
+    `/storage/emulated/0/Download/Gallery-F6-NPU/releases/Gallery-F6-NPU-1.0.23-arm64-beta.9.apk`.
   - Published as pre-release `v1.0.23-f6-npu-beta.9` with the APK asset.
   - On-device beta.9 verification: report
     `gallery-f6-diagnostics-20261226-083923-npu-compile.txt` shows Gemma3-1B SRQ JIT compile
@@ -334,12 +338,12 @@ verification is still required.
   - Moves NPU compilation out of **Settings** into a dedicated **Compile NPU model** dialog in
     the navigation drawer (next to Settings and Models); the Settings entry is removed. The dialog
     lists downloaded/imported `.litertlm` models, shows elapsed time, live progress and cache size,
-    and writes the compile report to `Downloads`.
+    and writes the compile report to `Downloads/Gallery-F6-NPU/logs`.
   - GitHub Actions run `51909230508` succeeded: `F6NpuAllowlistTest`, `scripts/verify_f6_apk.py`
     and stable signing checks passed.
   - APK: 176,465,897 bytes, SHA-256
     `933ebef00147fd9cc254133fbf452ce71a8657c7aa9011b724e86a27dee5e8888`, copied to
-    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.10.apk`. The CI artifact
+    `/storage/emulated/0/Download/Gallery-F6-NPU/releases/Gallery-F6-NPU-1.0.23-arm64-beta.10.apk`. The CI artifact
     `gallery-f6-npu` (id `17897397001`) from run `51909230508` was downloaded and its APK SHA-256
     matches this value.
   - Published as pre-release `v1.0.23-f6-npu-beta.10` (target commit `3c334521`, APK asset
@@ -362,16 +366,16 @@ verification is still required.
     `app=1.0.23 (60) fork=f6-npu`, Poco F6, SM8635, `f6_patch=loaded+options_shim`, `max_tokens=4000`,
     model target name `Gemma-4-E2B-it`, target size 2,588,147,712 bytes):
     - JIT compile report
-      `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
+      `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162135-npu-compile.txt`:
       `success=true`, `elapsed_ms=100995` (~101 s), `elapsed_engine_ms=100163`, 1 compiler plugin,
       4 QNN contexts, 4 context binaries, cache 5 files / 3,242 MB total (4 new files, 1,325 MB),
       `cache_bytes=3398738448`, `cache_files_total=5`, `new_cache_files=4`.
     - Cache hit report
-      `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
+      `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162455-npu-compile.txt`:
       `success=true`, `elapsed_ms=59747` (~60 s), `elapsed_engine_ms=58901`, `new_cache_files=0`,
       `cache_files_total=5`; LiteRT loaded the compiled model without recompiling.
     - The aborted report
-      `/storage/emulated/0/Download/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
+      `/storage/emulated/0/Download/Gallery-F6-NPU/logs/gallery-f6-diagnostics-20270102-162255-npu-compile-aborted.txt`
       is not a successful measurement.
     - The model declares `accelerators=GPU/CPU supports_npu=false`, and AI Chat settings offer
       only GPU/CPU, while **Compile NPU model** allows compiling it. These are observed
@@ -379,7 +383,30 @@ verification is still required.
       inference for Gemma-4-E2B-it is not yet verified. The SM8635-only opt-in override decision is
       recorded in
       [D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models).
-  - Termux experiments (beta.10 series commits `19442f96`..`fafee625` and later source-built
+- Post-beta.10 `f6-npu` changes (unreleased pre-release candidate, versionName `1.0.23` /
+  versionCode `60`):
+  - `833ce446`: SM8635-only opt-in runtime NPU override for all LiteRT-LM `.litertlm` models
+    ([D11](docs/DECISIONS.md#d11-sm8635-runtime-npu-override-for-litert-lm-models)); on-device
+    Gemma-4-E2B-it compile report now shows `accelerators=GPU/CPU/NPU` and
+    `supports_npu=true`.
+  - `d74d8903`: fix the `Key Visual token budget is missing in the map` crash when applying
+    Gemma-4-E2B-it settings; dynamically added config keys are populated
+    ([D13](docs/DECISIONS.md#d13-config-dialog-missing-key-crash-for-dynamically-added-configs)).
+    On-device re-test is pending.
+  - `d0ec0687`: app diagnostic reports are saved under
+    `Downloads/Gallery-F6-NPU/logs/`, and local release/CI APKs are kept under
+    `Downloads/Gallery-F6-NPU/releases/`
+    ([D12](docs/DECISIONS.md#d12-diagnostics-and-release-downloads-layout)). Existing local logs
+    and APKs were moved into these subdirectories. On-device save to the new report path is
+    pending.
+  - GitHub Actions run `53308099188` (commit `d0ec0687`) succeeded: build, all three F6 unit-test
+    classes (`F6NpuAllowlistTest`, `F6NpuAcceleratorOverrideTest`,
+    `F6NpuConfigDialogValuesTest`), APK payload verification, and stable signing checks.
+    The CI APK is 176,471,233 bytes with SHA-256
+    `e0e81badca3333451b51d70cd95e985ab043c035179f6329216360ce3cf97d68`, saved as
+    `/storage/emulated/0/Download/Gallery-F6-NPU/releases/gallery-f6-npu-d0ec0687.apk`.
+    On-device installation and re-test are pending.
+- Termux experiments (beta.10 series commits `19442f96`..`fafee625` and later source-built
     plugin commits on the branch) build a source-built QNN compiler plugin from LiteRT `v2.5.0`
     with DUS/Select/CumSum/RMSNorm/Concat lowerings and a matching source-built `libLiteRt.so`;
     these are not yet integrated into the APK workflow. On Qwen3-1.7B the prefill partition still
