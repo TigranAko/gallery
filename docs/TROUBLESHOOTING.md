@@ -64,7 +64,7 @@ directory remains empty. See [D4](DECISIONS.md#d4-litert-lm-jni-compiler-library
 
 **What to do.**
 - Install a beta.6 or newer APK built by this fork's workflow (the latest published pre-release
-  is beta.9).
+  is beta.10).
 - If building locally, ensure the CI patch step ran (`patch_f6_litertlm_jni.py`) and
   `verify_f6_apk.py` passed.
 - Do not trust "engine initialized" on its own; require `compiler_plugins_applied` and QNN
@@ -117,8 +117,8 @@ capability byte at `+0x2d` in `libQnnHtpPrepare.so` before QNN initialization. S
   manually.
 - Close and reopen the model compile/chat after reinstalling so the helper loads before any NPU
   engine is created.
-- If hashes match and the error remains, collect diagnostics; this path needs on-device
-  verification.
+- If hashes match and the error remains, collect diagnostics and attach the report; on-device
+  beta.9/beta.10 Gemma3-1B SRQ compile succeeded with this helper (`f6_patch=loaded+options_shim`).
 
 ## Incoherent output / KV cache corruption / QNN error 3110 during prefill
 
@@ -138,13 +138,14 @@ Beta.9 patches the plugin to reject DUS (keeping it on the CPU kernel) and moves
   [DEVICE_NOTES](DEVICE_NOTES.md#runtime-stack)
   (`cfed95...` is the DUS-patched Maven plugin).
 - Check `cacheDir=.../files/npu_compile_cache_v2` in the compile report and expect 53 QNN
-  contexts for Gemma3-1B SRQ.
+  contexts (and 52 serialized context binaries in the on-device beta.9 report) for Gemma3-1B SRQ.
 
 **What to do.**
 - Install beta.9 or newer; on first launch it deletes the legacy `files/npu_compile_cache`
   directory automatically.
-- Recompile with **Compile NPU model** and verify the report shows 53 contexts and 53 serialized
-  context binaries.
+- Recompile with **Compile NPU model** and verify the report shows 53 contexts and 52 serialized
+  context binaries (as in the beta.9 on-device report), or a cache hit with 53 contexts (as in the
+  beta.10 on-device report).
 - If using the experimental source-built plugin (not in the release APK), keep its matching
   `libLiteRt.so` pair and do not mix it with the Maven plugin.
 

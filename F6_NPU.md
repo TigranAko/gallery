@@ -14,8 +14,10 @@ For the user overview see [README.md](README.md). Device/runtime facts are in
 The primary path for closing upstream
 [google-ai-edge/gallery issue #857](https://github.com/google-ai-edge/gallery/issues/857)
 (NPU support for SM8635 / Poco F6) is the **Gemma3-1B SRQ** model
-`Gemma3-1B-IT_q8_srq_sm8635.litertlm`. Qwen3.5 SRQ support is experimental and secondary, is not
-required for issue #857, and is not verified on device; Qwen3.5 SRQ NPU experiments have an
+`Gemma3-1B-IT_q8_srq_sm8635.litertlm`. On-device beta.9/beta.10 compile and short-prompt chat on
+the physical Poco F6 are recorded (observed UI latencies, not a controlled benchmark; see
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md)). Qwen3.5 SRQ support is experimental and secondary, is
+not required for issue #857, and is not verified on device; Qwen3.5 SRQ NPU experiments have an
 unresolved CDSP subsystem restart (SSR) / error 1003.
 
 ## What is changed
@@ -154,8 +156,8 @@ is in [docs/DECISIONS.md](docs/DECISIONS.md).
 Build and workflow trigger instructions are in [README.md -> Build](README.md#build). The
 workflow uses the `com.google.aiedge.gallery` package ID and stable signing when
 `F6_KEYSTORE_BASE64` is configured; otherwise CI falls back to debug signing. The fork still
-labels builds **beta** until NPU chat, NPU compile and the benchmark are verified on the physical
-Poco F6.
+labels builds **beta** until a controlled benchmark and broader device/prompt validation are
+available.
 
 ## Test on the device
 
@@ -203,7 +205,8 @@ verification is still required.
     `/storage/emulated/0/Download/Gemma3-1B-IT_q8_srq_sm8635.litertlm` (same SHA-256) so it can be
     imported directly from local storage; the public release asset is assembled from parts by the
     `Assemble F6 NPU model` workflow (`.github/workflows/assemble_f6_model.yaml`).
-  - On-device verification of NPU compile, NPU chat and benchmark: **pending**.
+  - On-device beta.5 verification of NPU compile, NPU chat and benchmark was pending at the time;
+    the later beta.9/beta.10 Gemma3-1B evidence is recorded below.
 - Beta.6 (versionCode 57):
   - Fixes the root cause of silent CPU fallback: LiteRT-LM 0.21.0 JNI never set the compiler
     plugin directory. `scripts/patch_f6_litertlm_jni.py` NOPs the `HasNvidiaDispatchLibrary`
@@ -292,8 +295,15 @@ verification is still required.
     `e926e1fdd4c8b2063cd03e7f56841f2539c1c240eab8d29277b038adf387457b`, copied to
     `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.9.apk`.
   - Published as pre-release `v1.0.23-f6-npu-beta.9` with the APK asset.
-  - On-device beta.9 verification of NPU compile (expect 53 contexts), chat and benchmark:
-    **pending**.
+  - On-device beta.9 verification: report
+    `gallery-f6-diagnostics-20261226-083923-npu-compile.txt` shows Gemma3-1B SRQ JIT compile
+    success in 120,607 ms (`elapsed_engine_ms=119,459`) with `f6_patch=loaded+options_shim`,
+    `compiler_plugins_applied=1`, 53 QNN contexts, 52 serialized context binaries, and a
+    2,010,186,176-byte cache (1 file, 1,918 MB). Chat screenshot `screenshot_2.jpg`
+    (2026-12-26 08:42:29, local `npu-diag/app-screenshots/` outside git) shows correct Russian
+    capital answers on NPU at observed UI timings 3.3 s and 2.6 s, with the CPU answer in the same
+    screenshot at 1.4 min. These are observed single-device UI timings, not a controlled
+    benchmark.
 - Beta.10 (versionCode 60, commit `3c334521`):
   - Moves NPU compilation out of **Settings** into a dedicated **Compile NPU model** dialog in
     the navigation drawer (next to Settings and Models); the Settings entry is removed. The dialog
@@ -303,7 +313,19 @@ verification is still required.
     and stable signing checks passed.
   - APK: 176,465,897 bytes, SHA-256
     `933ebef00147fd9cc254133fbf452ce71a8657c7aa9011b724e86a27dee5e8888`, copied to
-    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.10.apk`.
+    `/storage/emulated/0/Download/Gallery-F6-NPU-1.0.23-arm64-beta.10.apk`. The CI artifact
+    `gallery-f6-npu` (id `17897397001`) from run `51909230508` was downloaded and its APK SHA-256
+    matches this value.
+  - Published as pre-release `v1.0.23-f6-npu-beta.10` (target commit `3c334521`, APK asset
+    `app-release.apk`, SHA-256
+    `933ebef00147fd9cc254133fbf452ce71a865c7aa9011b724e86a27dee5e8888`).
+  - On-device beta.10 verification: report
+    `gallery-f6-diagnostics-20261227-182811-npu-compile.txt` shows a Gemma3-1B SRQ cache hit in
+    6,422 ms (`elapsed_engine_ms=4,795`, `cached_model_hit=true`) with 53 QNN contexts and
+    `f6_patch=loaded+options_shim`. Chat screenshot `screenshot_1.jpg` (2026-12-27 18:30:51, local
+    outside git) shows a correct fluent Russian greeting answer on NPU at an observed 4.7 s UI
+    time vs 1.5 min on CPU. These are observed UI timings, not a controlled benchmark; only one
+    device/firmware and short prompts are covered. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
   - On-device beta.10 compile attempts with other `.litertlm` models (Maven plugin, beta.10):
     - `Qwen3_1.7B.litertlm`: compile failed after ~20 s on `q::QNN_RmsNorm`,
       `QnnGraph_finalize status 0x3ea`, `0 compiler plugins were applied successfully`, so LiteRT
@@ -319,8 +341,9 @@ verification is still required.
     for the current investigation state.
 - **Primary path:** the path intended to address upstream
   [issue #857](https://github.com/google-ai-edge/gallery/issues/857) is Gemma3-1B SRQ on
-  beta.9/beta.10. On-device compile, chat quality, and benchmark verification for that path are
-  still **pending**. Qwen3.5 SRQ work is experimental and secondary, is not required for issue
-  #857, and is unverified on device; its NPU experiments have an unresolved CDSP subsystem
-  restart (SSR) / error 1003. See
+  beta.9/beta.10. On-device compile and short-prompt chat on the physical Poco F6 are recorded
+  (see [docs/BENCHMARKS.md](docs/BENCHMARKS.md)); a controlled benchmark, longer prompts, and
+  other devices/firmware are still pending. Qwen3.5 SRQ work is experimental and secondary, is not
+  required for issue #857, and is unverified on device; its NPU experiments have an unresolved
+  CDSP subsystem restart (SSR) / error 1003. See
   [D10](docs/DECISIONS.md#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857).

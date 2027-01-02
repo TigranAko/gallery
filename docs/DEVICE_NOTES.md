@@ -5,7 +5,7 @@
 > and unverified. See the [compatibility checklist](../README.md#compatibility-checklist) and the
 > disclaimer in the [README](../README.md#scope-and-status).
 
-Related documents: [README](../README.md) |
+Related documents: [README](../README.md) | [BENCHMARKS](BENCHMARKS.md) |
 [DECISIONS](DECISIONS.md) | [TROUBLESHOOTING](TROUBLESHOOTING.md) | [TESTING](TESTING.md) |
 [F6_NPU.md](../F6_NPU.md)
 
@@ -155,8 +155,31 @@ size and SHA-256 above, uploads the final asset, and deletes the parts.
   such as Qwen3.5-4B has no ready-made SM8635 NPU artifact and may not fit a 12 GB phone as an
   on-device JIT compile. Qwen3.5 SRQ on NPU is experimental, not required for issue #857, and
   unverified on device (unresolved CDSP SSR/err 1003).
-- **No verified benchmark data.** No throughput/latency numbers have been measured and recorded in
-  this repository.
+- **No controlled benchmark data.** Observed beta.9/beta.10 short-prompt UI latencies and compile
+  reports on one Poco F6 are recorded in [BENCHMARKS](BENCHMARKS.md); no controlled benchmark,
+  token throughput, thermal, or long-prompt data has been measured.
+
+## On-device observations (beta.9/beta.10)
+
+The primary Gemma3-1B SRQ path now has on-device evidence from one Poco F6 (SM8635, reported
+Android 16 / 12 GB RAM), stored outside git:
+
+- Beta.9 JIT compile report `gallery-f6-diagnostics-20261226-083923-npu-compile.txt`: success in
+  120,607 ms (`elapsed_engine_ms=119,459`), `f6_patch=loaded+options_shim`,
+  `compiler_plugins_applied=1`, 53 QNN contexts, 52 serialized context binaries, cache
+  2,010,186,176 bytes (1,918 MB), `cached_model_hit=false`.
+- Beta.10 compile report `gallery-f6-diagnostics-20261227-182811-npu-compile.txt`: cache hit in
+  6,422 ms (`elapsed_engine_ms=4,795`), 53 QNN contexts, `cached_model_hit=true`,
+  `f6_patch=loaded+options_shim`.
+- Beta.9 chat screenshot `screenshot_2.jpg` (2026-12-26 08:42:29) and beta.10 chat screenshot
+  `screenshot_1.jpg` (2026-12-27 18:30:51) show correct Russian answers with the NPU accelerator:
+  observed UI timings 3.3 s and 2.6 s (beta.9) and 4.7 s (beta.10), versus 1.4 min and 1.5 min
+  for CPU answers shown in the same screenshots.
+
+These are observed UI timings on short prompts, not a controlled benchmark, and do not cover
+other devices/firmware, longer prompts, thermal behavior, or Qwen models. Older Qwen3_1.7B
+screenshots from December 23/24 remain historical/unverified and are not evidence for this
+build. See [BENCHMARKS](BENCHMARKS.md) and [TESTING](TESTING.md#on-device-verification-checklist).
 
 ## Diagnostics to inspect
 

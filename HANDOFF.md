@@ -23,8 +23,9 @@ still require on-device or Termux validation.
 - Qwen3.5 SRQ work is experimental and secondary, is not required for issue #857, and is not
   verified on device. Qwen3.5 SRQ NPU experiments have an unresolved CDSP subsystem restart
   (SSR) / error 1003; do not let them block the Gemma3-1B path.
-- Stable release only after Gemma3-1B compile, NPU chat, and benchmark are verified on the
-  physical phone. Build APKs only through GitHub Actions.
+- Stable release only after a controlled benchmark, longer-prompt/thermal validation, and broader
+  device/firmware checks follow the recorded Gemma3-1B compile and chat evidence. Build APKs only
+  through GitHub Actions.
 - Keep heavy logs and test runtimes outside git, under
   `/data/data/com.termux/files/home/npu-diag/`.
 - Do not add references to unrelated external runtime projects in the gallery repository. Keep
@@ -46,9 +47,11 @@ still require on-device or Termux validation.
 - Upstream base: tag `1.0.23`. `main` is an unmodified upstream mirror; `f6-npu` is the default
   fork branch. Docs baseline commit: `9635dd39` (`qnn: add opt-in content-stable names for
   shareable static weights`).
-- Beta.10 (versionCode 60, commit `3c334521`) is in the branch and was built in CI, but there is
-  no published beta.10 GitHub pre-release/tag. The latest published pre-release is beta.9
-  (`6f38ca61`). Both beta.9 and beta.10 report `versionCode = 60`.
+- Beta.10 (versionCode 60, commit `3c334521`) is published as pre-release
+  `v1.0.23-f6-npu-beta.10` with the CI-built APK `app-release.apk` (SHA-256
+  `933ebef00147fd9cc254133fbf452ce71a865c7aa9011b724e86a27dee5e8888`, CI run `51909230508`,
+  artifact `gallery-f6-npu` id `17897397001`). Beta.9 (`6f38ca61`) remains available as an
+  earlier pre-release. Both beta.9 and beta.10 report `versionCode = 60`.
 - The release APK workflow `.github/workflows/build_android.yaml` still uses the Maven
   `litert-npu-runtime-qualcomm-2.5.0.aar` plugin (969,880 bytes), patched by
   `scripts/patch_f6_qnn_plugin.py` to reject `DynamicUpdateSlice`, plus the patched
@@ -64,9 +67,11 @@ still require on-device or Termux validation.
   `app=1.0.23 (60) fork=f6-npu` alone does not distinguish them. Check the compile UI as well:
   beta.10 has the **Compile NPU model** dialog in the navigation drawer. Do not assume an
   over-install happened just because the version code matches.
-- Primary path for issue #857: **Gemma3-1B SRQ**. On-device beta.9/beta.10 verification remains
-  pending. Qwen3.5 SRQ is experimental/secondary, not required for issue #857, and unverified on
-  device (unresolved CDSP SSR/err 1003).
+- Primary path for issue #857: **Gemma3-1B SRQ**. On-device beta.9/beta.10 compile and
+  short-prompt chat on the physical Poco F6 are recorded (reports/screenshots outside git; see
+  [BENCHMARKS](docs/BENCHMARKS.md)); a controlled benchmark, longer prompts, and other
+  devices/firmware remain pending. Qwen3.5 SRQ is experimental/secondary, not required for issue
+  #857, and unverified on device (unresolved CDSP SSR/err 1003).
 
 ## Verified history vs open state
 
@@ -82,24 +87,40 @@ Verified in repository docs/CI/on-device diagnostics (details and links in
 - D6: beta.8 dispatch options shim removed the per-run `LiteRtOptions` error on device.
 - D7: beta.8 NPU chat was incoherent due to the Gemma2-only DUS lowering corrupting Gemma3 KV
   caches. Beta.9 rejects DUS at `0x5d610` and moves cache to `npu_compile_cache_v2`. Termux
-  validation produced 53 QNN contexts and correct answers; on-device beta.9/beta.10 compile,
-  chat, and benchmark are still **pending**.
-- D8: beta.10 moved compilation to the drawer dialog; CI passed.
+  validation produced 53 QNN contexts and correct answers. On-device beta.9 report
+  `20261226-083923-npu-compile` shows JIT compile success in 120,607 ms with 1 plugin, 53 QNN
+  contexts, 52 context binaries, and a 2,010,186,176-byte cache; beta.10 report
+  `20261227-182811-npu-compile` shows a cache hit in 6,422 ms (`elapsed_engine_ms=4,795`), 53
+  QNN contexts, and `f6_patch=loaded+options_shim`. Screenshots show correct Russian answers on
+  NPU at observed UI timings 3.3 s/2.6 s (beta.9) and 4.7 s (beta.10) vs 1.4/1.5 min CPU
+  (single-device observed UI timings, not a controlled benchmark).
+- D8: beta.10 moved compilation to the drawer dialog; CI passed and pre-release
+  `v1.0.23-f6-npu-beta.10` was published with SHA-256
+  `933ebef00147fd9cc254133fbf452ce71a865c7aa9011b724e86a27dee5e8888`.
 - D9: Qwen3-1.7B and Qwen3.5-4B fail QNN prepare on the Maven plugin (on-device beta.10 reports
   recorded in `F6_NPU.md`); the baseline README lists Qwen3.5-2B as failing, but no exact per-op
   error is recorded in `F6_NPU.md`.
-- D10: Gemma3-1B SRQ is the primary path for issue #857. Qwen3.5 SRQ is experimental/secondary,
-  unverified on device, and has an unresolved CDSP SSR/err 1003.
+- D10: Gemma3-1B SRQ is the primary path for issue #857. On-device beta.9/beta.10 compile and
+  short-prompt chat are recorded; controlled benchmark and broader validation are still pending.
+  Qwen3.5 SRQ is experimental/secondary, unverified on device, and has an unresolved CDSP
+  SSR/err 1003.
 
-## Old local screenshots (historical observations, not evidence)
+## Local screenshots (outside git)
 
 Local screenshots under `/data/data/com.termux/files/home/npu-diag/app-screenshots/` (outside
-git) show older AI Chat sessions with Gemma3 and Qwen3-1.7B toggled between CPU and NPU,
-including both plausible and garbled Qwen NPU responses plus visible per-answer timings. They
-are historical observations from unspecified old builds and uncontrolled runs, not evidence:
-do not treat them as beta.9/beta.10 verification, on-device proof, current verification results,
-or benchmark numbers. Re-verify any observation on the current APK with a recorded
-device/build/diagnostic report.
+git):
+
+- `screenshot_1.jpg` (2026-12-27 18:30:51, beta.10) and `screenshot_2.jpg` (2026-12-26 08:42:29,
+  beta.9) show current Gemma3-1B AI Chat sessions with CPU->NPU switching and correct Russian
+  answers. They support the observed UI timings recorded in [BENCHMARKS](docs/BENCHMARKS.md):
+  4.7 s (beta.10) and 3.3 s/2.6 s (beta.9) on NPU vs 1.5/1.4 min CPU. They are uncontrolled
+  single-device observations, not a controlled benchmark, and must not be presented as token/s,
+  thermal, or long-prompt measurements.
+- The older Qwen3_1.7B screenshots (December 23/24, including garbled NPU output) remain
+  historical observations from unspecified old builds and uncontrolled runs. Do not treat them
+  as beta.9/beta.10 verification, on-device proof for the current APK, or benchmark numbers.
+  Re-verify any Qwen observation on the current APK with a recorded device/build/diagnostic
+  report.
 
 ## Qwen investigation notes (experimental/secondary)
 
@@ -222,10 +243,12 @@ logs/runtimes; re-verify older notes before relying on them:
 
 1. Read the current docs and check `git log --oneline -15` plus the two workflows
    (`build_android.yaml`, `build_qnn_plugin.yaml`) before changing anything.
-2. Primary path for issue #857: complete on-device verification of **Gemma3-1B SRQ** on the
-   physical Poco F6 with beta.9/beta.10 (NPU compile, NPU chat quality, and benchmark). Record the
-   exact build, device, and diagnostic report; do not add benchmark numbers without a measured
-   run. Update docs only with verified results.
+2. Primary path for issue #857: Gemma3-1B SRQ on-device compile and short-prompt chat for
+   beta.9/beta.10 are recorded in `Downloads` reports and local screenshots (see
+   [BENCHMARKS](docs/BENCHMARKS.md)). Remaining: run a controlled benchmark on the physical Poco
+   F6 (CPU and NPU, repeated trials, token counts, long prompts, thermal/memory) and validate
+   other firmware/devices if claiming broader support. Do not add benchmark numbers without a
+   measured run; update docs only with verified results.
 3. Keep Qwen3.5 SRQ work experimental and secondary. It is not required for issue #857 and has
    no verified on-device result; its NPU experiments have an unresolved CDSP subsystem restart
    (SSR) / error 1003. Track and investigate that blocker separately without delaying the

@@ -5,8 +5,9 @@ Poco F6 (SM8635). Each entry follows the same structure: **Problem -> Consequenc
 Verification -> Conclusion**. Facts are taken from this repository's code, workflows, scripts,
 release notes, and git history. Items that still require on-device verification are marked.
 
-Related documents: [README](../README.md) | [DEVICE_NOTES](DEVICE_NOTES.md) |
-[TROUBLESHOOTING](TROUBLESHOOTING.md) | [TESTING](TESTING.md) | [F6_NPU.md](../F6_NPU.md)
+Related documents: [README](../README.md) | [BENCHMARKS](BENCHMARKS.md) |
+[DEVICE_NOTES](DEVICE_NOTES.md) | [TROUBLESHOOTING](TROUBLESHOOTING.md) |
+[TESTING](TESTING.md) | [F6_NPU.md](../F6_NPU.md)
 
 ## Index
 
@@ -21,7 +22,7 @@ Related documents: [README](../README.md) | [DEVICE_NOTES](DEVICE_NOTES.md) |
 | NPU chat answers are incoherent; decode fills all KV positions | Patch the plugin to reject Gemma2-only `DynamicUpdateSlice` lowering and move cache to v2. | [D7](#d7-gemma3-kv-cache-corruption-and-dynamicupdateslice) |
 | Where is NPU compilation in the UI? | Since beta.10 it is the **Compile NPU model** dialog in the navigation drawer. | [D8](#d8-beta10-compile-dialog) |
 | Qwen models fail in QNN prepare on the Maven plugin | Known limitation of the current APK plugin; a source-built plugin workflow exists but is not integrated. | [D9](#d9-qwen-model-compile-failures) |
-| What is the main path for SM8635/Poco F6 NPU support (upstream issue #857)? | Gemma3-1B SRQ is the primary path; Qwen3.5 SRQ is experimental/secondary and unverified. | [D10](#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
+| What is the main path for SM8635/Poco F6 NPU support (upstream issue #857)? | Gemma3-1B SRQ is the primary path; beta.9/beta.10 compile and chat observed on one Poco F6; no controlled benchmark yet; Qwen3.5 SRQ is experimental/secondary and unverified. | [D10](#d10-gemma3-1b-srq-is-the-primary-path-for-issue-857) |
 
 ## D1 SM8635 VTCM mismatch
 
@@ -51,8 +52,9 @@ group, not by SoC-specific model files.
 the SM8635 file name, size, URL, and that it is not the SM8550 artifact; it also checks that
 `qualcomm_hexagon_v73` accepts SM8635/SM8550 and rejects an unrelated Tensor device. Beta.5's
 GitHub Actions run `51376925850` (commit `924b0780`) passed allowlist, APK verification, and
-signing checks. On-device verification of the SM8635 SRQ model's final compile/chat/benchmark is
-still pending. See [DEVICE_NOTES](DEVICE_NOTES.md#models-and-allowlist).
+signing checks. On-device beta.9/beta.10 Gemma3-1B SRQ compile and short-prompt chat are recorded
+in reports/screenshots outside git (see D7/D10 and [BENCHMARKS](BENCHMARKS.md)); a controlled
+benchmark remains pending. See [DEVICE_NOTES](DEVICE_NOTES.md#models-and-allowlist).
 
 **Conclusion.** Keep per-SoC model selection. Do not load SM8550 precompiled NPU contexts on
 SM8635.
@@ -80,8 +82,9 @@ checked in the APK.
 contexts on the NPU after the patch; without it the validator rejected ops with `error=3110`.
 `scripts/verify_f6_apk.py` checks the helper's size/hash and patch markers (`SM8635`,
 `libf6npu_patch.so`, and the dispatch-shim marker). Beta.5 CI run `51376925850` (commit
-`924b0780`) passed those checks. Final Gemma3-1B SRQ on-device NPU chat/compile/benchmark
-verification remains pending.
+`924b0780`) passed those checks. Final Gemma3-1B SRQ on-device beta.9/beta.10 compile and
+short-prompt chat are recorded in D7/D10 and [BENCHMARKS](BENCHMARKS.md); a controlled benchmark
+remains pending.
 
 **Conclusion.** Keep the helper loaded before engine creation and keep QNN pinned to `2.53.0`
 until offsets and hashes are revalidated.
@@ -145,8 +148,8 @@ native library directory as the compiler-plugin directory.
 plugin and compiles 27 subgraphs before the process died near the end of serialization (fixed in
 D5/D6/D7 history). CI run `51520213990` (commit `c47402e9`) passed; `verify_f6_apk.py` checks the
 patched JNI size/hash, the presence of the expected JNI string, and the NOP instruction at
-`0x5eb414`. The full Gemma3-1B SRQ on-device compile/chat/benchmark with the final plugin/cache
-remains pending.
+`0x5eb414`. Gemma3-1B SRQ on-device beta.9/beta.10 compile and short-prompt chat are recorded
+in D7/D10 and [BENCHMARKS](BENCHMARKS.md); a controlled benchmark remains pending.
 
 **Conclusion.** Keep the JNI patch and the log-based compile failure detection. Revalidate the
 offset and hashes before changing LiteRT-LM.
@@ -210,8 +213,9 @@ and maps status `6` to `5`, retrying nothing. `F6NpuPatch.status()` reports
 show `f6_patch=loaded+options_shim` and NPU chat running without the Qualcomm options error;
 compile produced 27 QNN contexts. CI run `51601897921` (commit `6b2bd8ed`) passed; `verify_f6_apk.py`
 checks the helper's dispatch-shim markers and exported installer symbol, and checks the library
-hash. After this fix, chat output was still incoherent due to D7; final on-device chat verification
-is still pending.
+hash. After this fix, chat output was still incoherent due to D7; the D7 fix was then observed
+with correct short-prompt answers on device in beta.9/beta.10 (see D7 and
+[BENCHMARKS](BENCHMARKS.md); no controlled benchmark yet).
 
 **Conclusion.** Keep the status shim for dispatch `2.5.0` + LiteRT-LM `0.21.0`. Confirm
 `f6_patch=loaded+options_shim` in diagnostics when debugging NPU invoke failures.
@@ -247,11 +251,22 @@ KV cache with the last token across all positions.
 - Termux with the patched plugin compiled `gemma3-1b-q8-srq-full-opt.litertlm` into 53 QNN
   contexts (2,010,186,176-byte cache), answered plain/one-word/number-list prompts correctly,
   and direct decode updated only position 0 (253/256 non-zero KV elements), with argmax matching
-  CPU. That is Termux validation, not on-device APK verification.
+  CPU.
 - CI run `51899827519` (commit `6f38ca61`) passed; `verify_f6_apk.py` checks the patched plugin
   size/hash and the patched instruction bytes at `0x5d610`.
-- On-device beta.9/beta.10 compile (expect 53 contexts), chat, and benchmark verification is
-  **pending**.
+- On-device beta.9 report `gallery-f6-diagnostics-20261226-083923-npu-compile.txt` shows a
+  successful Gemma3-1B SRQ JIT compile in 120,607 ms (`elapsed_engine_ms=119,459`) with
+  `f6_patch=loaded+options_shim`, `compiler_plugins_applied=1`, 53 QNN contexts, 52 serialized
+  context binaries, and a 2,010,186,176-byte cache (1 file, 1,918 MB); no failed ops or
+  finalize failure.
+- On-device beta.10 report `gallery-f6-diagnostics-20261227-182811-npu-compile.txt` shows a
+  cache hit in 6,422 ms (`elapsed_engine_ms=4,795`), `cached_model_hit=true`, 53 QNN contexts,
+  and `f6_patch=loaded+options_shim`.
+- Local screenshot `screenshot_2.jpg` (2026-12-26 08:42:29, beta.9) shows correct Russian
+  answers on NPU at observed UI timings 3.3 s and 2.6 s vs 1.4 min CPU; `screenshot_1.jpg`
+  (2026-12-27 18:30:51, beta.10) shows a correct fluent Russian greeting on NPU at 4.7 s vs
+  1.5 min CPU. These are single-device observed UI timings, not a controlled benchmark; see
+  [BENCHMARKS](BENCHMARKS.md). Longer prompts and other firmware/devices remain unverified.
 
 **Conclusion.** Keep `DynamicUpdateSlice` on the CPU kernel via the plugin patch for all models.
 Bump/rename the persistent cache whenever plugin behavior changes.
@@ -277,10 +292,14 @@ top-level action, and its status/progress was only visible while the Settings di
 **Verification.** Code is present in
 `Android/src/app/src/main/java/com/google/ai/edge/gallery/ui/home/NpuCompileSection.kt` and
 `HomeScreen.kt`. GitHub Actions run `51909230508` (commit `3c334521`) passed allowlist, APK
-verification, and signing checks. Repository state checked: beta.10 has no published GitHub
-pre-release or tag; beta.9 is the latest published pre-release. The allowlist description string
-still mentions the old Settings path; the UI itself is the drawer dialog. On-device beta.10
-Gemma3-1B SRQ verification remains pending; Qwen compile attempts are covered in D9.
+verification, and signing checks. Beta.10 is published as pre-release
+`v1.0.23-f6-npu-beta.10` with asset `app-release.apk`, SHA-256
+`933ebef00147fd9cc254133fbf452ce71a865c7aa9011b724e86a27dee5e8888` (matching the CI artifact);
+beta.9 remains an earlier pre-release. The allowlist description string still mentions the old
+Settings path; the UI itself is the drawer dialog. On-device beta.10 Gemma3-1B SRQ cache-hit
+compile (`20261227-182811-npu-compile`, 6,422 ms, 53 QNN contexts) and short-prompt NPU chat are
+recorded in D7/D10 and [BENCHMARKS](BENCHMARKS.md); a controlled benchmark remains pending.
+Qwen compile attempts are covered in D9.
 
 **Conclusion.** Use **Compile NPU model** in the navigation drawer as the compile entry point.
 
@@ -365,12 +384,16 @@ does not change app code, the allowlist, or build workflows.
 - `model_allowlists/1_0_23.json` maps `sm8635` to
   `Gemma3-1B-IT_q8_srq_sm8635.litertlm`; the model assembly workflow pins its size and SHA-256.
 - D1-D8 document the Gemma3-1B SM8635 path; beta.9 Termux validation produced 53 QNN contexts,
-  but on-device beta.9/beta.10 compile, chat, and benchmark verification remains pending.
+  and on-device beta.9/beta.10 reports/screenshots show JIT compile/cache hit (53 QNN contexts),
+  correct short-prompt Russian answers on NPU, and observed UI latencies of 2.6-4.7 s vs
+  1.4-1.5 min CPU (single device, not a controlled benchmark; see [BENCHMARKS](BENCHMARKS.md)).
+  A controlled benchmark, longer prompts, and other devices/firmware remain pending.
 - Recorded beta.10 Qwen compile failures and the experimental source-built plugin remain
   unverified on device; Qwen3.5 SRQ NPU experiments have the unresolved CDSP SSR/err 1003 and no
   verified on-device result.
-- Old local screenshots are historical observations only and are not evidence for current
-  on-device or benchmark results.
+- Older Qwen3_1.7B local screenshots (December 23/24) are historical observations only and are
+  not evidence for current on-device or benchmark results. The beta.9/beta.10 Gemma3 screenshots
+  are local evidence outside git for the observed UI timings above.
 
 **Conclusion.** Treat Gemma3-1B SRQ as the primary candidate path for closing issue #857. Do not
 make beta.9/beta.10 verification or release decisions depend on Qwen3.5 SRQ. Keep Qwen support

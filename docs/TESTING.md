@@ -6,13 +6,15 @@ manually on the physical Poco F6. Nothing in the automated checks executes the H
 The primary path for upstream
 [google-ai-edge/gallery issue #857](https://github.com/google-ai-edge/gallery/issues/857)
 (NPU support for SM8635 / Poco F6) is the **Gemma3-1B SRQ** model
-(`Gemma3-1B-IT_q8_srq_sm8635.litertlm`). On-device beta.9/beta.10 verification of that path is
-still pending. Qwen3.5 SRQ on NPU is experimental and secondary, is not required for issue #857,
-and remains unverified on device; its NPU experiments have an unresolved CDSP subsystem restart
-(SSR) / error 1003.
+(`Gemma3-1B-IT_q8_srq_sm8635.litertlm`). On-device beta.9/beta.10 compile and chat evidence for
+that path is recorded in local reports/screenshots outside git; a controlled benchmark and
+longer-prompt/other-firmware validation remain pending. Qwen3.5 SRQ on NPU is experimental and
+secondary, is not required for issue #857, and remains unverified on device; its NPU experiments
+have an unresolved CDSP subsystem restart (SSR) / error 1003.
 
-Related documents: [README](../README.md) | [DEVICE_NOTES](DEVICE_NOTES.md) |
-[DECISIONS](DECISIONS.md) | [TROUBLESHOOTING](TROUBLESHOOTING.md) | [F6_NPU.md](../F6_NPU.md)
+Related documents: [README](../README.md) | [BENCHMARKS](BENCHMARKS.md) |
+[DEVICE_NOTES](DEVICE_NOTES.md) | [DECISIONS](DECISIONS.md) |
+[TROUBLESHOOTING](TROUBLESHOOTING.md) | [F6_NPU.md](../F6_NPU.md)
 
 ## Automated checks (no device)
 
@@ -130,8 +132,8 @@ behavior.
   Current output:
 
   ```text
-  Checked 9 Markdown files, 121 relative links, 63 anchors.
-  Unicode scan: 9 Markdown files + docs/scripts/check_links.py: OK (ASCII only; no control or bidi characters).
+  Checked 10 Markdown files, 153 relative links, 63 anchors.
+  Unicode scan: 10 Markdown files + docs/scripts/check_links.py: OK (ASCII only; no control or bidi characters).
   OK: all relative links and anchors resolve.
   ```
 
@@ -145,25 +147,26 @@ behavior.
 | Exported dispatch/compiler interfaces and helper symbols | On-device memory, thermal behavior, LMK survival |
 | Deflated native libraries, arm64-v8a only, `libLiteRt.so` present | Firmware/SELinux compatibility (kernel audit `avc: denied` is not collected by app-only logcat) |
 | Manifest `extractNativeLibs="true"`, application ID, signing check | Actual model download and import in the app UI |
-| Model release assembly size/SHA-256 (manual workflow) | Benchmark throughput/latency (not measured) |
+| Model release assembly size/SHA-256 (manual workflow) | Controlled benchmark throughput/latency (not run; observed UI latency only) |
 | Source-built plugin compilation when manually dispatched | Qwen model NPU compile/chat (experimental/secondary; beta.10 failures; Qwen3.5 SRQ unverified with unresolved CDSP SSR/err 1003) |
 
 ## On-device verification checklist
 
-Status reflects what is recorded in this repository. The primary path for issue #857 is
-Gemma3-1B SRQ; on-device verification for beta.9/beta.10 Gemma3-1B SRQ compile, chat, and
-benchmark is **still pending**. Qwen3.5 SRQ is optional experimental/secondary research, is not
+Status reflects what is recorded in the repository. The primary path for issue #857 is
+Gemma3-1B SRQ; on-device beta.9/beta.10 compile and short-prompt chat are recorded (observed
+evidence linked in [BENCHMARKS](BENCHMARKS.md)), while a controlled benchmark and broader
+validation remain pending. Qwen3.5 SRQ is optional experimental/secondary research, is not
 required for issue #857, and is unverified on device (unresolved CDSP SSR/err 1003).
 
 | Step | Expected evidence | Recorded status in repo |
 | --- | --- | --- |
-| 1. Install a fork beta APK (`com.google.aiedge.gallery`, `versionCode 60`) | App installs next to the official Gallery; package/version shown in diagnostics | Beta.9 published as pre-release; beta.10 documented as CI-built, not published as release. |
-| 2. Check device/SoC | Poco F6, `soc_model=SM8635`, `arm64-v8a`; report `f6_patch=loaded+options_shim` | Helper/Dispatch code and CI hashes verified; on-device beta.9/10 pending. |
-| 3. Download/import `Gemma3-1B-IT NPU` | Model file `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, 1,024,721,184 bytes, SHA-256 `16430...e682`, no Hugging Face token | Allowlist/unit test and assembly workflow verification exist; on-device beta.9 download/import verification not recorded. |
-| 4. Navigation drawer -> **Compile NPU model** -> select `Gemma3-1B-IT NPU` | Report `gallery-f6-diagnostics-*-npu-compile*.txt` shows `compiler_plugins_applied=1`, `qnn_contexts_created=53`, `serialized_context_bins=53`, ~2 GB in `files/npu_compile_cache_v2`, no `No compiler library dir set` | Beta.9 Termux validation produced 53 contexts/cache 2,010,186,176 bytes; on-device beta.9/beta.10 pending. Beta.7 on-device produced 27 contexts before DUS fix. |
-| 5. Model settings -> **NPU** accelerator -> chat short and long prompts | Sensible answers (e.g. `What is the capital of France?` -> Paris), `f6_patch=loaded+options_shim`, no `Failed to find Qualcomm options`, no KV corruption | Beta.8 on-device output was incoherent (DUS bug); beta.9 Termux answers correct; on-device beta.9/beta.10 pending. |
-| 6. Run benchmark on NPU | Benchmark completes without errors; record exact device/firmware/build and numbers | **Not measured**; no benchmark numbers are recorded in this repository. |
-| 7. Save diagnostics | `Downloads/gallery-f6-diagnostics-*.txt` has device info, library hashes, compile signals/journal, logcat | Mechanism implemented and documented; attach report when reporting results. |
+| 1. Install a fork beta APK (`com.google.aiedge.gallery`, `versionCode 60`) | App installs next to the official Gallery; package/version shown in diagnostics | Beta.9 and beta.10 published as pre-releases; beta.10 asset SHA-256 `933ebef00147fd9cc254133fbf452ce71a865c7aa9011b724e86a27dee5e8888` matches CI run `51909230508`. |
+| 2. Check device/SoC | Poco F6, `soc_model=SM8635`, `arm64-v8a`; report `f6_patch=loaded+options_shim` | Helper/Dispatch code and CI hashes verified; on-device beta.9/beta.10 reports show `soc=SM8635`, `f6_patch=loaded+options_shim`. |
+| 3. Download/import `Gemma3-1B-IT NPU` | Model file `Gemma3-1B-IT_q8_srq_sm8635.litertlm`, 1,024,721,184 bytes, SHA-256 `16430...e682`, no Hugging Face token | Allowlist/unit test and assembly workflow verification exist; beta.9/beta.10 reports show the imported model path and `target_size_bytes=1024721184`. |
+| 4. Navigation drawer -> **Compile NPU model** -> select `Gemma3-1B-IT NPU` | Report `gallery-f6-diagnostics-*-npu-compile*.txt` shows `compiler_plugins_applied=1`, `qnn_contexts_created=53`, `serialized_context_bins=52`, ~2 GB in `files/npu_compile_cache_v2`, no `No compiler library dir set` | Beta.9 on-device report `20261226-083923-npu-compile`: 120,607 ms, 1 plugin, 53 QNN contexts, 52 context binaries, cache 2,010,186,176 bytes. Beta.10 report `20261227-182811-npu-compile`: cache hit, 6,422 ms total (`elapsed_engine_ms=4795`), 53 contexts. |
+| 5. Model settings -> **NPU** accelerator -> chat short and long prompts | Sensible answers (e.g. `What is the capital of France?` -> Paris), `f6_patch=loaded+options_shim`, no `Failed to find Qualcomm options`, no KV corruption | Beta.9/beta.10 on-device screenshots (outside git) show correct short Russian answers on NPU at observed UI timings 3.3 s/2.6 s (beta.9) and 4.7 s (beta.10) vs 1.4/1.5 min on CPU. Longer prompts are not yet recorded. |
+| 6. Run benchmark on NPU | Benchmark completes without errors; record exact device/firmware/build and numbers | **No controlled benchmark measured**; observed UI latencies and compile reports are in [BENCHMARKS](BENCHMARKS.md). |
+| 7. Save diagnostics | `Downloads/gallery-f6-diagnostics-*.txt` has device info, library hashes, compile signals/journal, logcat | Mechanism implemented and documented; attach report when reporting results. Compile reports recorded for beta.9 and beta.10. |
 | 8. Optional experimental/secondary: Qwen models (not required for issue #857) | Expected current result: compile fails in QNN prepare on Maven plugin; Qwen3.5 SRQ NPU experiments are unverified with unresolved CDSP SSR/err 1003 | Beta.10 failures recorded for Qwen3-1.7B and Qwen3.5-4B; baseline README lists Qwen3.5-2B as failing (no per-op report in `F6_NPU.md`); source-built plugin not integrated. Keep Gemma3-1B SRQ as the primary path. |
 
 ### Manual test notes
@@ -176,7 +179,9 @@ required for issue #857, and is unverified on device (unresolved CDSP SSR/err 10
 
 ## Benchmarks
 
-No benchmark numbers (latency, tokens/s, memory usage, thermal measurements) have been measured
-and recorded in this repository. There is intentionally no `docs/BENCHMARKS.md`; do not treat
-estimated or extrapolated numbers as results. The benchmark step on NPU remains part of the
-manual on-device checklist.
+No controlled benchmark has been run. [BENCHMARKS.md](BENCHMARKS.md) records only the observed
+beta.9/beta.10 on-device UI latencies (2.6-4.7 s NPU vs 1.4-1.5 min CPU on short Russian prompts),
+the beta.9 JIT compile report (120.6 s, 53 QNN contexts, 52 context binaries, 2,010,186,176-byte
+cache), and the beta.10 cache-hit report (6.4 s, 4.8 s engine). These are single-device
+observations, not controlled benchmark results; do not treat estimated or extrapolated numbers as
+measurements. Running the benchmark screen on NPU remains part of the manual checklist.
