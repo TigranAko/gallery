@@ -81,6 +81,15 @@ Verified in repository docs/CI/on-device diagnostics (details and links in
   recorded in `F6_NPU.md`); the baseline README lists Qwen3.5-2B as failing, but no exact per-op
   error is recorded in `F6_NPU.md`.
 
+## Old local screenshots (not verification evidence)
+
+Local screenshots under `/data/data/com.termux/files/home/npu-diag/app-screenshots/` (outside
+git) show older AI Chat sessions with Gemma3 and Qwen3-1.7B toggled between CPU and NPU,
+including both plausible and garbled Qwen NPU responses plus visible per-answer timings. They
+come from unspecified old builds and uncontrolled runs: do not treat them as beta.9/beta.10
+verification, on-device proof, or benchmark numbers. Re-verify any observation on the current
+APK with a recorded device/build/diagnostic report.
+
 ## Qwen investigation notes
 
 These notes come from the previous session and local `npu-diag` logs/runtimes. Re-verify them
