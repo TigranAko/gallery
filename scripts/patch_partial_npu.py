@@ -70,6 +70,13 @@ NEW_LOOP = """  const auto ops = graph.Ops();
         op_weight_bytes += input.Weights().Bytes().size();
       }
     }
+    if (op_weight_bytes > weight_budget_bytes) {
+      LITERT_LOG(LITERT_INFO,
+                 "NPU weight budget %zu bytes: leaving op %zu with %zu "
+                 "weight bytes on CPU",
+                 weight_budget_bytes, op_index, op_weight_bytes);
+      continue;
+    }
     if (op_weight_bytes > 0 && has_selected_op &&
         selected_weight_bytes + op_weight_bytes > weight_budget_bytes) {
       LITERT_LOG(LITERT_INFO,
